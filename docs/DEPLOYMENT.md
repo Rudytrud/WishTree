@@ -2,7 +2,7 @@
 
 ## Set up (devnet first)
 
-1. **GitHub.** Push this folder to `Rudytrud/WishTree`. The included workflow runs all tests, plus the full suite against a local copy of **mainnet's** programs. That second job has never run; it must pass before mainnet.
+1. **GitHub.** Push this folder to `Rudytrud/WishTree`. The included workflow runs all tests, plus the full suite against a local copy of **mainnet's** programs. Both must pass before mainnet.
 2. **Supabase.** Done 20 December 2026, in a project shared with another app. WishTree has its own private schema (`wishtree`), its own `wt_*` functions and its own secret. Pausing that project takes WishTree down too. Move it to its own project before large volume.
    To set it up elsewhere, run `supabase/migrations/0001_wishtree.sql`, generate a secret with `openssl rand -hex 32`, then store only its hash:
    ```sql
@@ -31,7 +31,7 @@ Every box must be ticked. The first group is enforced by code: launches stay clo
 **Not enforced; the owner must confirm**
 - [ ] Written permission from the Marine Toys for Tots Foundation, or no mention of them anywhere
 - [ ] Legal advice on charitable solicitation and on taxes for money passing through the treasury
-- [ ] The `mainnet-fork` test job passes
+- [ ] The `mainnet-fork` test job passes on the commit being released
 - [ ] Preflight passes on mainnet with `SIMULATE_WALLET`
 - [ ] Real Phantom, Solflare and Backpack tested on devnet, on a phone and a computer
 - [ ] Coin images confirmed to appear on pump.fun from a WishTree link

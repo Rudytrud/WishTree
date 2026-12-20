@@ -21,13 +21,13 @@ Launch dry run OK: 965 bytes, 231635 compute units, 0.01155176 SOL.
 | `tests/unit` | Validator, encoding (compared with the official SDK), accounting | |
 | `tests/integration/db` | PostgreSQL with the real migration, called as the public API role | |
 | `tests/integration/failures` | HTTP handler, database, client library | Solana RPC, scripted to time out, expire, fail and lie |
-| `tests/e2e` | Deployed Pump, fee and PumpSwap programs on a local fork of devnet; HTTP handler, database and client library | Wallet extension; SOL is free test SOL. To pass the collection threshold, some test fees were added directly to the fee vault; real trades also ran on the curve and on PumpSwap |
+| `tests/e2e` | Deployed Pump, fee and PumpSwap programs on a local fork of devnet, and on GitHub also a local fork of mainnet; HTTP handler, database and client library | Wallet extension; SOL is free test SOL. To pass the collection threshold, some test fees were added directly to the fee vault; real trades also ran on the curve and on PumpSwap |
 
 The compiled production bundle was also traced and started on its own, without the source folder.
 
 ## Not tested
 
-- **Mainnet, in any form.** This environment could not reach a mainnet RPC. No mainnet transaction was made and none is claimed.
+- **Mainnet itself.** No mainnet transaction was made. The full launch-to-donation suite (17 tests) does pass on GitHub against a local copy of mainnet's live programs, where a launch cost 0.01172 SOL.
 - **Public devnet.** The fork runs devnet's programs locally; nothing was sent to public devnet.
 - **A real wallet app.** Phantom was simulated, including one that edits transactions.
 - **Calls to the live Supabase project.** The schema is installed there, and its functions, columns, constraints and indexes have the same fingerprints as the tested local copy. The HTTP hop from the server to Supabase has not run.

@@ -14,7 +14,7 @@ Sources: `@pump-fun/pump-sdk` 4.3.1 (latest), `github.com/pump-fun/pump-public-d
 | Who can trigger a payout? | Anyone. The program pays the locked recipients. | Docs; tested with a stranger's wallet |
 | Where do fees wait? | Curve creator vault, the curve itself (v3 trades), and after graduation the PumpSwap vault or pool. All four are collected. | Docs; tested with both trade types and after graduation |
 | How is rounding handled? | Each share rounds down; leftover lamports go to the largest share, which is charity. | Measured on-chain |
-| What does a launch cost? | About 0.0115 SOL on the devnet fork, all network deposits and fees. | Measured; equal to the amount disclosed |
+| What does a launch cost? | About 0.0115 SOL on the devnet fork and 0.0117 SOL on the mainnet fork, all network deposits and fees. | Measured; equal to the amount disclosed |
 
 **Proxima.** No official technical documentation was found, so nothing is claimed about how it works internally. The native mechanism above gives the result you described.
 
