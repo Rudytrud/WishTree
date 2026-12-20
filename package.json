@@ -13,11 +13,16 @@
     "test:chain": "vitest run tests/e2e",
     "test:all": "npm run typecheck && npm test && npm run test:integration && npm run test:chain",
     "preflight": "tsx scripts/preflight.ts",
-    "lookup-table": "tsx scripts/lookup-table.ts"
+    "lookup-table": "tsx scripts/lookup-table.ts",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck:web": "tsc --noEmit -p tsconfig.web.json"
   },
   "dependencies": {
     "@pump-fun/pump-sdk": "4.3.1",
-    "@solana/web3.js": "1.99.0"
+    "@solana/web3.js": "1.99.0",
+    "buffer": "^6.0.3"
   },
   "devDependencies": {
     "@pump-fun/pump-swap-sdk": "^2.2.0",
@@ -31,6 +36,7 @@
     "pg": "^8.13.0",
     "tsx": "^4.19.0",
     "typescript": "^5.9.3",
+    "vite": "^6.4.6",
     "vitest": "^3.2.0"
   },
   "overrides": {

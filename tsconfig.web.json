@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["vite/client"], "noUnusedLocals": false },
+  "include": ["src", "client", "shared"]
+}
