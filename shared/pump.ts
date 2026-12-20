@@ -1,0 +1,227 @@
+// Pump.fun program facts plus an INDEPENDENT reconstruction of the WishTree launch transaction.
+//
+// The server builds transactions with the official SDK. This file never imports the SDK: it derives every
+// address and encodes every byte itself, and the validator demands an exact match. If either side is wrong,
+// tampered with, or the SDK changes, launches stop instead of going out with a different fee split.
+// Runs unchanged in the browser (before signing) and on the server (after build, before relay, after finality).
+import { PublicKey, type VersionedTransaction } from '@solana/web3.js';
+import { base58Encode, bytesEqual, concat, startsWith, view } from './encoding.js';
+import { allocationError, sameShareholders, type Shareholder } from './fees.js';
+
+export const PUMP_PROGRAM_ID = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
+export const PUMP_AMM_PROGRAM_ID = 'pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA';
+export const PUMP_FEE_PROGRAM_ID = 'pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ';
+export const MAYHEM_PROGRAM_ID = 'MAyhSmzXzV1pTf7LsNkrNwkWKTo4ougAJ1PPg47MD4e';
+export const COMPUTE_BUDGET_PROGRAM_ID = 'ComputeBudget111111111111111111111111111111';
+export const SYSTEM_PROGRAM_ID = '11111111111111111111111111111111';
+export const TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+export const TOKEN_2022_PROGRAM_ID = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+export const ATA_PROGRAM_ID = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
+export const WSOL_MINT = 'So11111111111111111111111111111111111111112';
+
+export const DISC = {
+  createV2: [214, 144, 76, 236, 95, 139, 49, 180],
+  createFeeSharingConfig: [195, 78, 86, 76, 111, 52, 251, 213],
+  updateFeeShares: [189, 13, 136, 99, 187, 164, 237, 35],
+  sharingConfig: [216, 74, 9, 0, 56, 140, 93, 75],
+  bondingCurve: [23, 183, 248, 55, 96, 216, 172, 96],
+  eventCpi: [228, 69, 165, 46, 81, 203, 154, 29],
+  distributeEvent: [165, 55, 129, 112, 4, 179, 202, 40],
+} as const;
+
+export const LAMPORTS_PER_SOL = 1_000_000_000;
+export const TOKEN_DECIMALS = 6;
+export const INITIAL_REAL_TOKEN_RESERVES = 793_100_000_000_000n;
+export const MAX_TRANSACTION_BYTES = 1232;
+/** Hard ceilings a wallet will ever be asked to approve. 400k units is ~1.6x the measured 246k. */
+export const MAX_COMPUTE_UNIT_LIMIT = 400_000;
+export const MAX_COMPUTE_UNIT_PRICE = 5_000_000n; // micro-lamports; worst case 0.002 SOL of priority fee
+export const MAX_LAUNCH_COST_LAMPORTS = 50_000_000; // refuse to offer a launch that would cost more than 0.05 SOL
+
+// ---- addresses --------------------------------------------------------------------------------------
+const utf8 = (s: string) => new TextEncoder().encode(s);
+const key = (s: string) => new PublicKey(s).toBytes();
+const pda = (program: string, ...seeds: Uint8Array[]) => PublicKey.findProgramAddressSync(seeds, new PublicKey(program))[0].toBase58();
+export const ata = (owner: string, mint: string, tokenProgram: string) => pda(ATA_PROGRAM_ID, key(owner), key(tokenProgram), key(mint));
+
+export const PUMP_GLOBAL = pda(PUMP_PROGRAM_ID, utf8('global'));
+export const PUMP_EVENT_AUTHORITY = pda(PUMP_PROGRAM_ID, utf8('__event_authority'));
+export const AMM_EVENT_AUTHORITY = pda(PUMP_AMM_PROGRAM_ID, utf8('__event_authority'));
+export const FEE_EVENT_AUTHORITY = pda(PUMP_FEE_PROGRAM_ID, utf8('__event_authority'));
+const MINT_AUTHORITY = pda(PUMP_PROGRAM_ID, utf8('mint-authority'));
+const MAYHEM_GLOBAL = pda(MAYHEM_PROGRAM_ID, utf8('global-params'));
+const MAYHEM_VAULT = pda(MAYHEM_PROGRAM_ID, utf8('sol-vault'));
+
+export const bondingCurveAddress = (mint: string) => pda(PUMP_PROGRAM_ID, utf8('bonding-curve'), key(mint));
+export const sharingConfigAddress = (mint: string) => pda(PUMP_FEE_PROGRAM_ID, utf8('sharing-config'), key(mint));
+export const creatorVaultAddress = (creator: string) => pda(PUMP_PROGRAM_ID, utf8('creator-vault'), key(creator));
+export const ammCreatorVaultAuthority = (creator: string) => pda(PUMP_AMM_PROGRAM_ID, utf8('creator_vault'), key(creator));
+export const ammCreatorVaultAta = (creator: string) => ata(ammCreatorVaultAuthority(creator), WSOL_MINT, TOKEN_PROGRAM_ID);
+export const canonicalPoolAddress = (mint: string) =>
+  pda(PUMP_AMM_PROGRAM_ID, utf8('pool'), Uint8Array.of(0, 0), key(pda(PUMP_PROGRAM_ID, utf8('pool-authority'), key(mint))), key(mint), key(WSOL_MINT));
+
+/**
+ * Contents of the WishTree address lookup table, in order. Only fixed program addresses, never a fee
+ * recipient. The table must be frozen, and both sides check it against this list before using it.
+ */
+export const LAUNCH_TABLE_ADDRESSES: readonly string[] = [
+  MINT_AUTHORITY, PUMP_GLOBAL, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, ATA_PROGRAM_ID, MAYHEM_PROGRAM_ID, MAYHEM_GLOBAL, MAYHEM_VAULT,
+  PUMP_EVENT_AUTHORITY, FEE_EVENT_AUTHORITY, PUMP_AMM_PROGRAM_ID, AMM_EVENT_AUTHORITY, WSOL_MINT, TOKEN_PROGRAM_ID,
+];
+
+// ---- the launch transaction ---------------------------------------------------------------------------
+export interface LaunchSpec {
+  wallet: string;
+  mint: string;
+  name: string;
+  ticker: string;
+  metadataUri: string;
+  shareholders: Shareholder[];
+  lookupTable: string;
+}
+export interface RawInstruction { program: string; accounts: string[]; data: Uint8Array }
+
+const borshString = (s: string) => { const b = utf8(s); const n = new Uint8Array(4); view(n).setUint32(0, b.length, true); return concat(n, b); };
+
+/** The only three Pump instructions a WishTree launch may contain, byte for byte. */
+export function expectedLaunchInstructions(s: LaunchSpec): RawInstruction[] {
+  const curve = bondingCurveAddress(s.mint);
+  const config = sharingConfigAddress(s.mint);
+  const shares = new Uint8Array(4 + s.shareholders.length * 34);
+  view(shares).setUint32(0, s.shareholders.length, true);
+  s.shareholders.forEach((h, i) => { shares.set(key(h.address), 4 + i * 34); view(shares).setUint16(36 + i * 34, h.shareBps, true); });
+  return [
+    {
+      program: PUMP_PROGRAM_ID,
+      accounts: [s.mint, MINT_AUTHORITY, curve, ata(curve, s.mint, TOKEN_2022_PROGRAM_ID), PUMP_GLOBAL, s.wallet, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, ATA_PROGRAM_ID,
+        MAYHEM_PROGRAM_ID, MAYHEM_GLOBAL, MAYHEM_VAULT, pda(MAYHEM_PROGRAM_ID, utf8('mayhem-state'), key(s.mint)), ata(MAYHEM_VAULT, s.mint, TOKEN_2022_PROGRAM_ID), PUMP_EVENT_AUTHORITY, PUMP_PROGRAM_ID],
+      // trailing 11 zero bytes: no mayhem mode, no cashback, standard creator fee, no holder-reward redirect
+      data: concat(DISC.createV2, borshString(s.name), borshString(s.ticker), borshString(s.metadataUri), key(s.wallet), new Uint8Array(11)),
+    },
+    {
+      program: PUMP_FEE_PROGRAM_ID,
+      accounts: [FEE_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID, s.wallet, PUMP_GLOBAL, s.mint, config, SYSTEM_PROGRAM_ID, curve, PUMP_PROGRAM_ID, PUMP_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID /* no pool yet */, PUMP_AMM_PROGRAM_ID, AMM_EVENT_AUTHORITY],
+      data: Uint8Array.from(DISC.createFeeSharingConfig),
+    },
+    {
+      program: PUMP_FEE_PROGRAM_ID,
+      accounts: [FEE_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID, s.wallet, PUMP_GLOBAL, s.mint, config, curve, creatorVaultAddress(config), SYSTEM_PROGRAM_ID, PUMP_PROGRAM_ID, PUMP_EVENT_AUTHORITY, PUMP_AMM_PROGRAM_ID, AMM_EVENT_AUTHORITY,
+        WSOL_MINT, TOKEN_PROGRAM_ID, ATA_PROGRAM_ID, ammCreatorVaultAuthority(config), ammCreatorVaultAta(config), s.wallet /* current sole shareholder */],
+      data: concat(DISC.updateFeeShares, shares),
+    },
+  ];
+}
+
+/**
+ * Returns null when the transaction is exactly the expected launch, otherwise the reason it is refused.
+ * Nothing outside the expected instruction list can pass: transfers, extra programs, reordered or edited
+ * instructions, a different recipient or percentage, extra signers and oversized fees all fail.
+ */
+export function checkLaunchTransaction(tx: VersionedTransaction, s: LaunchSpec): string | null {
+  const bad = allocationError(s.shareholders);
+  if (bad) return bad;
+  const m = tx.message;
+  const keys = m.staticAccountKeys.map((k) => k.toBase58());
+  if (m.version !== 0) return 'Unexpected transaction version.';
+  if (m.header.numRequiredSignatures !== 2) return 'Unexpected number of signers.';
+  if (keys[0] !== s.wallet) return 'The fee payer is not the launching wallet.';
+  if (keys[1] !== s.mint) return 'The second signer is not the new coin address.';
+  if (m.addressTableLookups.length > 1 || m.addressTableLookups.some((l) => l.accountKey.toBase58() !== s.lookupTable)) return 'Unexpected address lookup table.';
+  for (const pick of ['writableIndexes', 'readonlyIndexes'] as const) for (const l of m.addressTableLookups) for (const i of l[pick]) {
+    if (i >= LAUNCH_TABLE_ADDRESSES.length) return 'Unexpected address lookup entry.';
+    keys.push(LAUNCH_TABLE_ADDRESSES[i]);
+  }
+  let i = 0; let limit = 0; let price = 0;
+  const ixs = m.compiledInstructions;
+  for (; i < ixs.length && keys[ixs[i].programIdIndex] === COMPUTE_BUDGET_PROGRAM_ID; i++) {
+    const { data: d, accountKeyIndexes } = ixs[i];
+    if (accountKeyIndexes.length) return 'Unexpected compute budget accounts.';
+    if (d[0] === 2 && d.length === 5) { if (limit++ || view(d).getUint32(1, true) > MAX_COMPUTE_UNIT_LIMIT) return 'Compute limit is out of range.'; } 
+    else if (d[0] === 3 && d.length === 9) { if (price++ || view(d).getBigUint64(1, true) > MAX_COMPUTE_UNIT_PRICE) return 'Priority fee is out of range.'; } 
+    else return 'Unexpected compute budget instruction.';
+  }
+  if (limit !== 1) return 'Compute limit is missing.';
+  const want = expectedLaunchInstructions(s);
+  if (ixs.length - i !== want.length) return 'Transaction contains missing or extra instructions.';
+  const names = ['coin creation', 'fee-sharing setup', 'fee split'];
+  for (let n = 0; n < want.length; n++) {
+    const got = ixs[i + n];
+    if (keys[got.programIdIndex] !== want[n].program) return `Unexpected program in the ${names[n]} step.`;
+    if (got.accountKeyIndexes.length !== want[n].accounts.length || got.accountKeyIndexes.some((k, j) => keys[k] !== want[n].accounts[j])) return `Unexpected accounts in the ${names[n]} step.`;
+    if (!bytesEqual(got.data, want[n].data)) return n === 2 ? 'The fee split does not match the WishTree allocation.' : `Unexpected details in the ${names[n]} step.`;
+  }
+  return null;
+}
+
+// ---- account decoding -----------------------------------------------------------------------------------
+export interface SharingConfig { version: number; active: boolean; mint: string; admin: string; adminRevoked: boolean; shareholders: Shareholder[] }
+export function decodeSharingConfig(d: Uint8Array): SharingConfig | null {
+  if (d.length < 80 || !startsWith(d, DISC.sharingConfig)) return null;
+  const dv = view(d);
+  const n = dv.getUint32(76, true);
+  if (n > 10 || 80 + n * 34 > d.length || d[75] > 1) return null;
+  const pk = (o: number) => base58Encode(d.subarray(o, o + 32));
+  return {
+    version: d[9], active: d[10] === 1, mint: pk(11), admin: pk(43), adminRevoked: d[75] === 1,
+    shareholders: Array.from({ length: n }, (_, i) => ({ address: pk(80 + i * 34), shareBps: dv.getUint16(112 + i * 34, true) })),
+  };
+}
+
+export interface CurveState { virtualTokenReserves: bigint; virtualSolReserves: bigint; realTokenReserves: bigint; realSolReserves: bigint; supply: bigint; complete: boolean; creator: string; unsweptCreatorFee: bigint; quoteIsSol: boolean }
+export function decodeBondingCurve(d: Uint8Array): CurveState | null {
+  if (d.length < 81 || !startsWith(d, DISC.bondingCurve)) return null;
+  const u = (o: number) => (d.length >= o + 8 ? view(d).getBigUint64(o, true) : 0n);
+  return {
+    virtualTokenReserves: u(8), virtualSolReserves: u(16), realTokenReserves: u(24), realSolReserves: u(32), supply: u(40), complete: d[48] === 1,
+    creator: base58Encode(d.subarray(49, 81)), quoteIsSol: d.length < 115 || d.subarray(83, 115).every((b) => b === 0), unsweptCreatorFee: u(125),
+  };
+}
+export function bondingProgressPct(c: CurveState): number {
+  if (c.complete) return 100;
+  const pct = Number(((INITIAL_REAL_TOKEN_RESERVES - c.realTokenReserves) * 10_000n) / INITIAL_REAL_TOKEN_RESERVES) / 100;
+  return Math.max(0, Math.min(100, pct));
+}
+export const curveMarketCapLamports = (c: CurveState): bigint | null => (c.virtualTokenReserves === 0n ? null : (c.virtualSolReserves * c.supply) / c.virtualTokenReserves);
+
+// ---- on-chain fee-sharing proof --------------------------------------------------------------------------
+export interface AccountData { data: Uint8Array; owner: string }
+export interface FeeSharingProof {
+  ok: boolean; reason: string | null;
+  configAddress: string; configOwner: string | null; version: number | null; active: boolean; authorityRevoked: boolean; shareholders: Shareholder[];
+}
+/** Proves from raw accounts that a coin's creator fees go to exactly `expected`, and that the split is locked. */
+export function checkFeeSharing(mint: string, expected: Shareholder[], config: AccountData | null, curve: AccountData | null): FeeSharingProof {
+  const configAddress = sharingConfigAddress(mint);
+  const c = config && config.owner === PUMP_FEE_PROGRAM_ID ? decodeSharingConfig(config.data) : null;
+  const out = (reason: string | null): FeeSharingProof => ({
+    ok: reason === null, reason, configAddress, configOwner: config?.owner ?? null, version: c?.version ?? null, active: c?.active ?? false,
+    authorityRevoked: c?.adminRevoked ?? false, shareholders: c?.shareholders ?? [],
+  });
+  if (!config) return out('This coin has no fee-sharing configuration.');
+  if (config.owner !== PUMP_FEE_PROGRAM_ID) return out('The fee configuration is not owned by the Pump fee program.');
+  if (!c) return out('The fee configuration could not be decoded.');
+  if (c.mint !== mint) return out('The fee configuration belongs to a different coin.');
+  if (!c.active) return out('The fee configuration is not active.');
+  if (!sameShareholders(c.shareholders, expected)) return out('The fee recipients or percentages do not match the WishTree allocation.');
+  if (!c.adminRevoked) return out('The fee configuration can still be changed.');
+  const b = curve && curve.owner === PUMP_PROGRAM_ID ? decodeBondingCurve(curve.data) : null;
+  if (!b) return out('The bonding curve could not be read.');
+  if (b.creator !== configAddress) return out('Creator fees are not routed to the fee configuration.');
+  return out(null);
+}
+
+// ---- payout events ----------------------------------------------------------------------------------------
+export interface DistributeEvent { mint: string; sharingConfig: string; shareholders: Shareholder[]; distributed: bigint; quoteMint: string }
+/** Decodes Pump's DistributeCreatorFeesEvent from an inner self-CPI instruction's data. */
+export function decodeDistributeEvent(d: Uint8Array): DistributeEvent | null {
+  if (!startsWith(d, [...DISC.eventCpi, ...DISC.distributeEvent])) return null;
+  const pk = (o: number) => base58Encode(d.subarray(o, o + 32));
+  let o = 16 + 8;
+  if (d.length < o + 132) return null;
+  const mint = pk(o); const sharingConfig = pk(o + 64); o += 128;
+  const n = view(d).getUint32(o, true); o += 4;
+  if (n > 10 || d.length < o + n * 34 + 8) return null;
+  const shareholders = Array.from({ length: n }, (_, i) => ({ address: pk(o + i * 34), shareBps: view(d).getUint16(o + i * 34 + 32, true) }));
+  o += n * 34;
+  return { mint, sharingConfig, shareholders, distributed: view(d).getBigUint64(o, true), quoteMint: d.length >= o + 40 ? pk(o + 8) : SYSTEM_PROGRAM_ID };
+}

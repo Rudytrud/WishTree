@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "lib": ["ES2022", "DOM", "DOM.Iterable"], "module": "ESNext", "moduleResolution": "bundler",
+    "strict": true, "noEmit": true, "skipLibCheck": true, "esModuleInterop": true, "resolveJsonModule": true, "isolatedModules": true,
+    "noUnusedLocals": true, "noFallthroughCasesInSwitch": true, "types": ["node"]
+  },
+  "include": ["api", "server", "shared", "client", "scripts", "tests", "vitest.config.ts"]
+}

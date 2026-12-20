@@ -1,0 +1,39 @@
+{
+  "name": "wishtree",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:chain": "vitest run tests/e2e",
+    "test:all": "npm run typecheck && npm test && npm run test:integration && npm run test:chain",
+    "preflight": "tsx scripts/preflight.ts",
+    "lookup-table": "tsx scripts/lookup-table.ts"
+  },
+  "dependencies": {
+    "@pump-fun/pump-sdk": "4.3.1",
+    "@solana/web3.js": "1.99.0"
+  },
+  "devDependencies": {
+    "@pump-fun/pump-swap-sdk": "^2.2.0",
+    "@solana/spl-token": "0.4.15",
+    "@solana/surfpool": "1.11.0",
+    "@types/bn.js": "^5.2.0",
+    "@types/node": "^22.20.0",
+    "@types/pg": "^8.11.0",
+    "@vercel/node": "^5.10.2",
+    "bn.js": "^5.2.5",
+    "pg": "^8.13.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.0"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
+  }
+}
