@@ -11,7 +11,7 @@ import { JsonRpc } from '../server/rpc.js';
 
 const env = readEnv(); const problems: string[] = configProblems(env).filter((p) => p !== 'launch_disabled').map((p) => `Configuration: ${p}`);
 console.log(`Network: ${env.network}. Launches are ${env.launchEnabled ? 'ENABLED' : 'disabled'}.`);
-const direct = env.network === 'mainnet-beta';
+const direct = env.direct;
 if (env.rpcUrl && env.lookupTable && (direct || (env.treasury && env.operations))) {
   const rpc = new JsonRpc(env.rpcUrl); problems.push(...(await chainProblems(env, rpc)).map((p) => `Chain: ${p}`));
   const wallet = process.env.SIMULATE_WALLET;

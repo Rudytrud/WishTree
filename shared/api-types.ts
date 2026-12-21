@@ -78,6 +78,13 @@ export interface ImpactResponse {
   charityCollected: Amount;
   /** Equal lifetime allocations before transfers, plus any odd lamport. */
   charityAllocation: { marineToysForTots: Amount; makeAWishAmerica: Amount; carried: Amount };
+  /**
+   * Per charity, read from each coin's on-chain donation escrow. `forwarded` has left the escrow for donate.gg's
+   * relay for that charity (Pump keeps this running total on-chain); `waiting` is still in the escrow.
+   * donate.gg converts and pays the charity afterwards and keeps a processing fee, so this is not a charity receipt.
+   */
+  byCharity: { name: string; forwarded: Amount; waiting: Amount }[];
+  escrowAsOf: string | null;
   /** 4. Sent on-chain from the treasury to the charity. */
   donated: Amount;
   /** 5. The part of (4) backed by a receipt from the charity. */

@@ -28,3 +28,25 @@ it('prevents mixed treasury and direct mainnet routing and requires the table',(
  expect(configProblems({...direct,lookupTable:null})).toContain('no_lookup_table');
  expect(configProblems({...direct,launchEnabled:false})).toContain('launch_disabled');
 });
+
+import { DONATIONS as D, expectedCrank, decodeDonationEscrow, escrowWaiting, ESCROW_RENT_LAMPORTS } from '../../shared/pump';
+import { forwardInstructions } from '../../server/donate';
+it('rebuilds the forward instruction independently and refuses anything else', async () => {
+  for (let n = 0; n < 5; n++) {
+    const mint = key(), payer = key();
+    const ixs = await forwardInstructions(mint, payer, [0, 1]);
+    ixs.forEach((ix, j) => { const w = expectedCrank(mint, D[j].config, payer); expect(ix.keys.map((k) => k.pubkey.toBase58())).toEqual(w.accounts); expect(Buffer.from(ix.data)).toEqual(Buffer.from(w.data)); });
+    // The escrow forwarded is always this coin's own escrow for that charity, and the relay is donate.gg's.
+    expect(ixs[0].keys[8].pubkey.toBase58()).toBe(donationShares(mint)[0].address);
+    expect(ixs[1].keys[8].pubkey.toBase58()).toBe(donationShares(mint)[1].address);
+    expect(ixs[0].keys[11].pubkey.toBase58()).toBe('RLAYHr9TRFcKB2ubYQhspcnXiaGpaVzNQvHytt47RZu');
+  }
+});
+it('reads escrow accounts strictly', () => {
+  const d = new Uint8Array(218); d.set([246, 197, 96, 9, 193, 30, 93, 115]); new DataView(d.buffer).setBigUint64(138, 123n, true);
+  expect(decodeDonationEscrow(d)?.totalDonated).toBe(123n);
+  const bad = d.slice(); bad[0] ^= 1; expect(decodeDonationEscrow(bad)).toBeNull();
+  expect(escrowWaiting({ lamports: ESCROW_RENT_LAMPORTS - 1 }, null)).toBe(0n);
+  const wsol = new Uint8Array(165); new DataView(wsol.buffer).setBigUint64(64, 7n, true);
+  expect(escrowWaiting({ lamports: ESCROW_RENT_LAMPORTS + 10 }, { data: wsol })).toBe(17n);
+});

@@ -1,6 +1,6 @@
 # WishTree backend
 
-Mainnet builds route creator fees to two mint-specific charity escrows, 50% for Marine Toys for Tots and 50% for Make-A-Wish America. The creator and operations receive zero. The test network uses a single test treasury. Track actual settlement separately from the configured split.
+Every coin launched on WishTree locks 100% of its Pump.fun creator fees on-chain: 50% to Marine Toys for Tots Foundation and 50% to Make-A-Wish America, through Pump's own Charity Coins donation escrows and donate.gg. The launcher and WishTree receive nothing. A daily job pays waiting fees into the escrows and forwards them to donate.gg; anyone can do the same at any time. donate.gg converts to USD, keeps a processing fee (reported as 10% for Pump.fun charity coins) and pays the charities. See docs/OPERATIONS.md.
 
 **Status: launches are off.** Nothing has run on mainnet. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for what is left.
 

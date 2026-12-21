@@ -12,7 +12,7 @@ import { createApi, connectWallet, startLaunch, buildLaunch, signAndSubmit, trac
 const api = createApi();
 
 // Public addresses compiled into the page. See "Independent wallet check".
-const pinned = { direct: true, lookupTable: import.meta.env.VITE_LOOKUP_TABLE } as const; // mainnet
+const pinned = { direct: true, lookupTable: import.meta.env.VITE_LOOKUP_TABLE } as const; // same on devnet and mainnet
 
 const wallet = await connectWallet('phantom', { onChange: () => resetLaunchScreen() });
 const session = await startLaunch(api, pinned, wallet.address, { name, ticker, description }, await imageToPng(file));
@@ -39,12 +39,15 @@ If that ends in `build_and_sign` after a reload, the throwaway coin key is gone.
    | Field | Say | Never say |
    |---|---|---|
    | `charityAccrued` | "Set aside for charity" | "Donated" |
-   | `charityCollected` | "In the charity treasury" | "Donated" |
-   | `donated` | "Sent to charity" | |
-   | `donationsConfirmed` | "Confirmed by receipt" | |
+   | `charityCollected` | "Paid into the charity escrows" | "Donated" |
+   | `donated` / `byCharity[].forwarded` | "Sent to donate.gg for Marine Toys for Tots / Make-A-Wish America" | "Received by the charity" |
+   | `byCharity[].waiting` | "Waiting in the escrow" | |
+   | `donationsConfirmed` | "Confirmed by receipt" (stays 0 in direct mode; donate.gg handles receipts) | |
+
+   Say that donate.gg converts the SOL and pays the charities, and keeps a processing fee. Do not write "100% to charity".
 
 2. **`null` means unknown.** Show a dash, not zero.
-3. **Show the fee list before signing**: `built.fees`, `built.total` and the two 50% donation escrows on mainnet. The test network uses a single treasury.
+3. **Show the fee list before signing**: `built.fees`, `built.total` and the two 50% charity escrows. The same split is used on devnet and mainnet.
 4. **Show `feeSharing.status`.** `changed` means the coin no longer sends 100% to charity; drop its verified badge.
 5. **Show `transparency.charity.disclosure`.** Use `beneficiaries` for the intended allocation, avoid charity logos, and do not say "official partner" unless `officialPartner` is `true`.
 6. **Never show sample numbers** as if they were real. Before launch, real values are zero.
@@ -52,7 +55,7 @@ If that ends in `build_and_sign` after a reload, the throwaway coin key is gone.
 
 ## Independent wallet check
 
-`buildLaunch` proves the transaction is the expected one before the wallet opens. That protects users even if the server is hacked, but only if the three pinned values come from the **frontend build**, not from `/api/launch/status`. Use `status` to decide whether launches are open, nothing else.
+`buildLaunch` proves the transaction is the expected one before the wallet opens. That protects users even if the server is hacked, but only if the pinned lookup table comes from the **frontend build**; the two charity configs are compiled into the client library itself, not from `/api/launch/status`. Use `status` to decide whether launches are open, nothing else.
 
 ## Endpoints
 
@@ -86,11 +89,11 @@ Addresses and amounts below are placeholders, not real activity.
 
 ```jsonc
 // POST /api/launch/prepare
-{ "wallet": "<wallet>", "token": { "name": "Sleigh Bells", "ticker": "SLEIGH", "description": "Ring ring" }, "image": "data:image/png;base64,..." }
+{ "mint": "<new coin address from the browser>", "wallet": "<wallet>", "token": { "name": "Sleigh Bells", "ticker": "SLEIGH", "description": "Ring ring" }, "image": "data:image/png;base64,..." }
 // 200
 { "launchId": "<secret>", "token": { "name": "Sleigh Bells", "ticker": "SLEIGH", "description": "Ring ring" },
   "metadataUri": "https://wishtree.fun/api/asset/<id>.json", "imageUrl": "https://wishtree.fun/api/asset/<id>.png", "expiresAt": "2026-12-20T09:00:00.000Z",
-  "shareholders": [{ "address": "<treasury>", "shareBps": 10000 }] }
+  "shareholders": [{ "address": "<Toys for Tots escrow of this mint>", "shareBps": 5000 }, { "address": "<Make-A-Wish escrow of this mint>", "shareBps": 5000 }] }
 
 // POST /api/launch/progress  { "launchId": "<secret>" }
 { "state": "submitted", "nextAction": "wait", "message": "Sent to Solana. Waiting for it to land.", "mint": "<mint>", "signature": "<signature>",
@@ -98,6 +101,9 @@ Addresses and amounts below are placeholders, not real activity.
 
 // GET /api/impact, before any launch
 { "creatorFeesAccrued": { "lamports": "0", "sol": 0 }, "charityAccrued": { "lamports": "0", "sol": 0 }, "charityCollected": { "lamports": "0", "sol": 0 },
+  "charityAllocation": { "marineToysForTots": { "lamports": "0", "sol": 0 }, "makeAWishAmerica": { "lamports": "0", "sol": 0 }, "carried": { "lamports": "0", "sol": 0 } },
+  "byCharity": [{ "name": "Marine Toys for Tots Foundation", "forwarded": { "lamports": "0", "sol": 0 }, "waiting": { "lamports": "0", "sol": 0 } },
+                { "name": "Make-A-Wish America", "forwarded": { "lamports": "0", "sol": 0 }, "waiting": { "lamports": "0", "sol": 0 } }], "escrowAsOf": null,
   "donated": { "lamports": "0", "sol": 0 }, "donationsConfirmed": { "lamports": "0", "sol": 0 }, "treasuryBalance": null, "verifiedLaunches": 0,
   "donations": [], "updatedAt": "2026-12-20T08:00:00.000Z", "pendingFeesAsOf": null }
 
@@ -220,11 +226,14 @@ export interface ImpactResponse {
   creatorFeesAccrued: Amount;
   /** 2. The charity share of (1). NOT money donated. */
   charityAccrued: Amount;
-  /** 3. Charity share that has actually landed in the treasury. Still NOT a donation. */
+  /** 3. Paid out of Pump into the charity escrows (direct mode) or the treasury (legacy). */
   charityCollected: Amount;
-  /** Equal lifetime allocations before transfers, plus any odd lamport. */
+  /** Per charity share of (3). Direct mode reads the real amounts from the escrows. */
   charityAllocation: { marineToysForTots: Amount; makeAWishAmerica: Amount; carried: Amount };
-  /** 4. Sent on-chain from the treasury to the charity. */
+  /** Per charity, from each coin's escrow: forwarded to donate.gg (on-chain running total) and still waiting. */
+  byCharity: { name: string; forwarded: Amount; waiting: Amount }[];
+  escrowAsOf: string | null;
+  /** 4. Sent on-chain to the charity: forwarded to donate.gg's relay (direct mode) plus recorded treasury donations (legacy). */
   donated: Amount;
   /** 5. The part of (4) backed by a receipt from the charity. */
   donationsConfirmed: Amount;

@@ -33,10 +33,10 @@ export function recipientProblem(label: string, a: Account | null): string | nul
   return null;
 }
 
-export async function verifyRecipients() {
+export async function verifyRecipients(base = 'https://api.donate.gg') {
   return Promise.all(DONATIONS.map(async ({config,id}) => {
     const hex = Buffer.from(new PublicKey(config).toBytes()).toString('hex');
-    const response = await fetch('https://api.donate.gg/api/v2/configs/0x'+hex+'/beneficiaries', {
+    const response = await fetch(base + '/api/v2/configs/0x'+hex+'/beneficiaries', {
       redirect: 'error', signal: AbortSignal.timeout(14000)
     });
     if (!response.ok) throw Error('Cannot verify charity');
@@ -49,8 +49,8 @@ export async function verifyRecipients() {
   }));
 }
 export async function chainProblems(env: Env, rpc: Rpc): Promise<string[]> {
-  const direct = env.network === 'mainnet-beta';
-  if (direct) await verifyRecipients();
+  const direct = env.direct;
+  if (direct) { const bad = await verifyRecipients(env.donateApi).then(() => null, (e) => `donate.gg did not confirm the charity configurations (${(e as Error).message}).`); if (bad) return [bad]; }
   const [genesis, accts] = await Promise.all([rpc.getGenesisHash(), rpc.getAccounts([PUMP_PROGRAM_ID, PUMP_FEE_PROGRAM_ID, PUMP_AMM_PROGRAM_ID, env.lookupTable!, ...(direct ? [] : [env.treasury!, env.operations!])])]);
   const out: (string | null)[] = [];
   if (env.network !== 'localnet' && genesis !== GENESIS[env.network]) out.push(`The RPC endpoint is not on ${env.network}.`);

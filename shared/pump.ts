@@ -33,9 +33,9 @@ export const LAMPORTS_PER_SOL = 1_000_000_000;
 export const TOKEN_DECIMALS = 6;
 export const INITIAL_REAL_TOKEN_RESERVES = 793_100_000_000_000n;
 export const MAX_TRANSACTION_BYTES = 1232;
-/** Hard ceilings a wallet will ever be asked to approve. 400k units is ~1.6x the measured 246k. */
-export const MAX_COMPUTE_UNIT_LIMIT = 400_000;
-export const MAX_COMPUTE_UNIT_PRICE = 5_000_000n; // micro-lamports; worst case 0.002 SOL of priority fee
+/** Hard ceilings a wallet will ever be asked to approve. A two-charity launch measured 290k-397k units over 150 random coins (address derivation varies per coin). */
+export const MAX_COMPUTE_UNIT_LIMIT = 600_000;
+export const MAX_COMPUTE_UNIT_PRICE = 5_000_000n; // micro-lamports; worst case 0.003 SOL of priority fee at the 600k ceiling
 export const MAX_LAUNCH_COST_LAMPORTS = 50_000_000; // refuse to offer a launch that would cost more than 0.05 SOL
 
 // ---- addresses --------------------------------------------------------------------------------------
@@ -75,9 +75,48 @@ export const DONATIONS = [
   { id: '1756826b-8b9b-5f09-a95c-98ff34592a89', config: 'F8pUHPJvb2EmrW5zuUfQKBJbtyJLUGKeHQoRHoULuFBC' },
   { id: '9b4dae4e-d8c1-4322-a594-35a4858296b2', config: 'BN5zs4C4zce2XBL3QjqV7LTjE51822i2jX4TPQ8DjM3v' },
 ] as const;
+export const DONATION_NAMES = ['Marine Toys for Tots Foundation', 'Make-A-Wish America'] as const;
+export const donationEscrowAddress = (mint: string, config: string) => pda(PUMP_FEE_PROGRAM_ID, utf8('donation-fee-pda'), key(mint), key(config));
 export const donationShares = (mint: string) => DONATIONS.map(({config}) => ({
-  address: pda(PUMP_FEE_PROGRAM_ID, utf8('donation-fee-pda'), key(mint), key(config)), shareBps: 5000,
+  address: donationEscrowAddress(mint, config), shareBps: 5000,
 }));
+
+// ---- forwarding an escrow to donate.gg ---------------------------------------------------------------
+/** donate.gg's Donation Relay. The Pump fee program only accepts this address, on mainnet and devnet alike. */
+export const DONATION_RELAY_PROGRAM_ID = 'RLAYHr9TRFcKB2ubYQhspcnXiaGpaVzNQvHytt47RZu';
+const CRANK_DISC = Uint8Array.of(220, 10, 189, 167, 169, 17, 25, 69);
+const ESCROW_DISC = Uint8Array.of(246, 197, 96, 9, 193, 30, 93, 115);
+/** Rent-exempt minimum of a 218-byte escrow account. Anything above it is waiting to be forwarded. */
+export const ESCROW_RENT_LAMPORTS = 1_757_680;
+const relay = (...seeds: Uint8Array[]) => pda(DONATION_RELAY_PROGRAM_ID, ...seeds);
+/**
+ * The permissionless `crank_donation_fee_pda` that moves one charity escrow into donate.gg's relay for that
+ * charity, rebuilt byte for byte without the SDK. Anyone may send it; it can only ever move money onward.
+ */
+export function expectedCrank(mint: string, config: string, payer: string): RawInstruction {
+  const escrow = donationEscrowAddress(mint, config);
+  const debouncer = relay(utf8('debouncer_v1'), key(config), key(WSOL_MINT));
+  return {
+    program: PUMP_FEE_PROGRAM_ID,
+    accounts: [FEE_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID, payer, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, ATA_PROGRAM_ID, 'SysvarRent111111111111111111111111111111111',
+      pda(PUMP_FEE_PROGRAM_ID, utf8('fee-program-global')), escrow, WSOL_MINT, ata(escrow, WSOL_MINT, TOKEN_PROGRAM_ID),
+      DONATION_RELAY_PROGRAM_ID, relay(utf8('__event_authority')), relay(utf8('mint_whitelist_v1')),
+      relay(utf8('epoch_tracker_v1'), key(config), key(WSOL_MINT)), debouncer, ata(debouncer, WSOL_MINT, TOKEN_PROGRAM_ID)],
+    data: CRANK_DISC.slice(),
+  };
+}
+export interface DonationEscrow { config: string; mint: string; quoteMint: string; creator: string; totalDonated: bigint }
+export function decodeDonationEscrow(d: Uint8Array): DonationEscrow | null {
+  if (d.length < 146 || !startsWith(d, ESCROW_DISC)) return null;
+  const k = (o: number) => base58Encode(d.subarray(o, o + 32));
+  return { config: k(10), mint: k(42), quoteMint: k(74), creator: k(106), totalDonated: view(d).getBigUint64(138, true) };
+}
+/** Money in an escrow that has not been forwarded yet: lamports above rent, plus any wrapped SOL left in its token account. */
+export function escrowWaiting(escrow: { lamports: number } | null, escrowAta: { data: Uint8Array } | null): bigint {
+  const bare = BigInt(Math.max(0, (escrow?.lamports ?? 0) - ESCROW_RENT_LAMPORTS));
+  const wrapped = escrowAta && escrowAta.data.length >= 72 ? view(escrowAta.data).getBigUint64(64, true) : 0n;
+  return bare + wrapped;
+}
 export interface LaunchSpec {
   direct?: boolean;
   wallet: string;

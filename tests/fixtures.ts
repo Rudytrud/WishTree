@@ -10,6 +10,6 @@ export const pngUrl = (b = png()) => `data:image/png;base64,${b.toString('base64
 export const key = () => Keypair.generate().publicKey.toBase58();
 export function testEnv(o: Partial<Env> = {}): Env {
   const treasury = o.treasury ?? key();
-  return { network: 'localnet', siteUrl: 'https://wishtree.fun', rpcUrl: 'http://127.0.0.1:1', supabaseUrl: 'http://db', supabaseKey: 'k', dbSecret: 's', treasury, operations: key(), treasuryApproved: treasury, lookupTable: key(), launchEnabled: true, collectionEnabled: false, collectorSecret: null, minCollectLamports: 1_000_000n, priorityMicroLamports: 0, computeUnitLimit: 350_000, adminToken: 'a'.repeat(40), cronSecret: 'c'.repeat(40), allowedOrigins: [], charityName: null, officialPartner: false, ...o };
+  return { network: 'localnet', siteUrl: 'https://wishtree.fun', rpcUrl: 'http://127.0.0.1:1', supabaseUrl: 'http://db', supabaseKey: 'k', dbSecret: 's', treasury, operations: key(), treasuryApproved: treasury, lookupTable: key(), launchEnabled: true, collectionEnabled: false, collectorSecret: null, minCollectLamports: 1_000_000n, priorityMicroLamports: 0, computeUnitLimit: 500_000, adminToken: 'a'.repeat(40), cronSecret: 'c'.repeat(40), allowedOrigins: [], charityName: null, officialPartner: false, ...o, donateApi: o.donateApi ?? 'http://127.0.0.1:9', direct: o.direct ?? (o.network === 'mainnet-beta' || o.treasury === null) };
 }
 export const TOKEN = { name: 'Sleigh Bells', ticker: 'SLEIGH', description: 'A test coin' };

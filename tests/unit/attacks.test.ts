@@ -4,7 +4,7 @@ import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionIns
 import { compile, launchInstructions, launchTable } from '../../server/pump';
 import { signaturesValid } from '../../server/launch';
 import { shareholdersFor } from '../../shared/fees';
-import { LAUNCH_TABLE_ADDRESSES, MAX_TRANSACTION_BYTES, checkLaunchTransaction, type LaunchSpec } from '../../shared/pump';
+import { LAUNCH_TABLE_ADDRESSES, MAX_COMPUTE_UNIT_LIMIT, MAX_TRANSACTION_BYTES, checkLaunchTransaction, type LaunchSpec } from '../../shared/pump';
 import { key } from '../fixtures';
 
 const bh = key(); const wallet = Keypair.generate(); const mint = Keypair.generate(); const treasury = key(); const operations = key(); const attacker = key(); const table = key();
@@ -45,7 +45,7 @@ describe('launch transaction validator', () => {
   it('refuses changed metadata, name, ticker, coin or wallet', async () => { for (const p of [{ metadataUri: 'https://evil.example/x.json' }, { name: 'Sleigh BeIls' }, { ticker: 'SLEIGH2' }, { mint: key() }, { wallet: key() }]) expect(checkLaunchTransaction(await make({ ...spec, ...p }), spec)).not.toBeNull(); });
   it('refuses an unrelated lookup table or an out-of-range entry', async () => { await refuse(make({ ...spec }, undefined, { ...opt, table: launchTable(attacker) }), /lookup table/); const tx = await make(); tx.message.addressTableLookups[0].readonlyIndexes[0] = LAUNCH_TABLE_ADDRESSES.length; await refuse(tx, /lookup entry/); });
   it('refuses oversized fees, duplicate budgets and unknown budget instructions', async () => {
-    await refuse(make(spec, undefined, { ...opt, microLamports: 5_000_001 }), /Priority fee/); await refuse(make(spec, undefined, { ...opt, units: 400_001 }), /Compute limit/);
+    await refuse(make(spec, undefined, { ...opt, microLamports: 5_000_001 }), /Priority fee/); await refuse(make(spec, undefined, { ...opt, units: MAX_COMPUTE_UNIT_LIMIT + 1 }), /Compute limit/);
     await refuse(make(spec, (x) => [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 9 }), ...x]), /Priority fee/); await refuse(make(spec, (x) => [ComputeBudgetProgram.requestHeapFrame({ bytes: 32768 }), ...x]), /compute budget/);
   });
   it('refuses a different fee payer or an extra signer', async () => {

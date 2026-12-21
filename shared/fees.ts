@@ -42,6 +42,10 @@ export function allocationError(list: Shareholder[]): string | null {
   return null;
 }
 
+/** Charity share of a coin's fees: all of it for the two-escrow split, otherwise the first (treasury) recipient's share. Mirrors wishtree.charity_bps(). */
+export function charityBpsOf(list: Shareholder[]): number {
+  return list.length === 2 && list[0].shareBps === 5000 && list[1].shareBps === 5000 ? 10_000 : list[0].shareBps;
+}
 export function sameShareholders(a: Shareholder[], b: Shareholder[]): boolean {
   return a.length === b.length && a.every((s, i) => s.address === b[i].address && s.shareBps === b[i].shareBps);
 }

@@ -20,21 +20,26 @@ Vercel's free plan runs scheduled jobs once a day at most, so `vercel.json` uses
 Every box must be ticked. The first group is enforced by code: launches stay closed without them.
 
 **Enforced**
-- [ ] Leave the legacy treasury, treasury approval, operations wallet and collector secret unset. Keep collection disabled.
-- [ ] Verify both pinned single-charity campaigns are available. Use direct mode in the client with the same pinned lookup table as the server.
+- [ ] Leave `CHARITY_TREASURY_ADDRESS`, `TREASURY_APPROVED_ADDRESS` and `OPERATIONS_WALLET_ADDRESS` unset
+- [ ] donate.gg confirms both pinned charity configs (checked automatically on every readiness check)
+- [ ] The frontend uses `{ direct: true, lookupTable }` as its pinned config, with the same table as the server
 - [ ] `LAUNCH_LOOKUP_TABLE`: created on mainnet and frozen
 - [ ] `SOLANA_NETWORK=mainnet-beta` with a mainnet RPC URL (the network is checked)
 - [ ] Database, `SITE_URL` and secrets set
 - [ ] `LAUNCH_ENABLED=true`, last of all
 
+**For automatic delivery** (not needed to launch; fees wait safely on-chain without it)
+- [ ] `COLLECTOR_SECRET_KEY`: a new keeper wallet funded with about 0.05 SOL, stored as Sensitive
+- [ ] `COLLECTION_ENABLED=true`
+
 **Not enforced; the owner must confirm**
-- [ ] Written permission from the Marine Toys for Tots Foundation, or no mention of them anywhere
-- [ ] Legal advice on charitable solicitation and on taxes for money passing through the treasury
+- [ ] Written permission from Marine Toys for Tots Foundation and Make-A-Wish America to use their names (and the Toys for Tots trademark), or no mention of them anywhere
+- [ ] Legal advice on charitable solicitation (fees go straight from Pump to donate.gg; WishTree never holds them)
 - [ ] The `mainnet-fork` test job passes on the commit being released
 - [ ] Preflight passes on mainnet with `SIMULATE_WALLET`
 - [ ] Real Phantom, Solflare and Backpack tested on devnet, on a phone and a computer
 - [ ] Coin images confirmed to appear on pump.fun from a WishTree link
 - [ ] Independent security review
-- [ ] One owner-approved real launch, one collection and one small donation with a receipt, checked by hand
+- [ ] One owner-approved real launch, then one payout and forward checked by hand on Solscan and on donate.gg's charity pages
 
 `/api/admin/pause` stops launches within about 10 seconds without a deployment. Setting `LAUNCH_ENABLED=false` needs a redeploy.
