@@ -1,6 +1,6 @@
 // Public read models. Accrued, collected, donated and receipt-confirmed money are never mixed.
-import { FEE_POLICY, shareOf } from '../shared/fees.js';
-import { PUMP_FEE_PROGRAM_ID } from '../shared/pump.js';
+import { FEE_POLICY, charityAllocation, charityBpsOf, shareOf } from '../shared/fees.js';
+import { DONATION_NAMES, PUMP_FEE_PROGRAM_ID } from '../shared/pump.js';
 import type { CollectionView, DonationView, ImpactResponse, LeaderboardResponse, Network, TokenView, TransparencyResponse } from '../shared/api-types.js';
 import { amount, explorerTx } from './format.js';
 import type { Db, TokenRow } from './db.js';
@@ -9,7 +9,7 @@ import { feeSharingView, pumpUrl } from './launch.js';
 
 export function tokenView(t: TokenRow): TokenView {
   const ok = t.fee_status === 'verified' && t.pending_lamports !== null; // a changed coin's waiting fees are not charity's
-  const pending = ok ? shareOf(BigInt(t.pending_lamports!), t.shareholders[0].shareBps) : null;
+  const pending = ok ? shareOf(BigInt(t.pending_lamports!), charityBpsOf(t.shareholders)) : null;
   return {
     mint: t.mint!, kind: t.kind, name: t.name, ticker: t.ticker, description: t.description, imageUrl: t.image_url, website: t.website, x: t.x, telegram: t.telegram,
     creatorWallet: t.creator_wallet, createdAt: t.launched_at!, launchSignature: t.signature!, pumpUrl: pumpUrl(t.mint!),
@@ -26,9 +26,18 @@ const collectionView = (x: any, n: Network): CollectionView => ({ signature: x.s
 
 export async function impactView(db: Db, env: Env): Promise<ImpactResponse> {
   const i = await db.impact();
+  const shares = charityAllocation(BigInt(i.collected_charity));
+  const per = (name: string) => (i.escrow_by_charity ?? []).find((x: any) => x.charity === name) ?? { donated: '0', waiting: '0' };
+  const byCharity = DONATION_NAMES.map((name) => ({ name, forwarded: amount(per(name).donated), waiting: amount(per(name).waiting) }));
+  const [toys, wish] = DONATION_NAMES.map((n) => BigInt(per(n).donated) + BigInt(per(n).waiting));
   return {
+    // Direct mode reads the real per-charity amounts from the escrows; the legacy treasury could only earmark halves.
+    charityAllocation: env.direct
+      ? { marineToysForTots: amount(toys), makeAWishAmerica: amount(wish), carried: amount(0n) }
+      : { marineToysForTots: amount(shares.marineToysForTots), makeAWishAmerica: amount(shares.makeAWishAmerica), carried: amount(shares.carried) },
+    byCharity, escrowAsOf: i.escrow_as_of ?? null,
     creatorFeesAccrued: amount(BigInt(i.collected_total) + BigInt(i.pending_total)), charityAccrued: amount(BigInt(i.collected_charity) + BigInt(i.pending_charity)), charityCollected: amount(i.collected_charity),
-    donated: amount(i.donated), donationsConfirmed: amount(i.receipted), treasuryBalance: i.treasury ? amount(i.treasury.value.lamports) : null, verifiedLaunches: i.verified,
+    donated: amount(BigInt(i.donated) + BigInt(i.escrow_donated ?? 0)), donationsConfirmed: amount(i.receipted), treasuryBalance: i.treasury ? amount(i.treasury.value.lamports) : null, verifiedLaunches: i.verified,
     donations: i.donations.map((x: any) => donationView(x, env.network)), updatedAt: new Date().toISOString(), pendingFeesAsOf: i.pending_as_of,
   };
 }
@@ -40,11 +49,14 @@ export async function transparencyView(db: Db, env: Env): Promise<TransparencyRe
   const [i, payouts] = await Promise.all([db.impact(), db.payouts(200)]);
   return {
     network: env.network, wallets: { treasury: env.treasury, operations: env.operations },
+    beneficiaries: [{ name: "Marine Toys for Tots", shareBps: 5000 }, { name: "Make-A-Wish America", shareBps: 5000 }],
     charity: { name: env.charityName, officialPartner: env.officialPartner, disclosure: env.officialPartner ? 'WishTree is authorised to raise funds for this charity.' : 'WishTree is independent. It is not affiliated with, sponsored by or endorsed by any charity.' },
     allocation: { community: { ...FEE_POLICY.community }, official: { ...FEE_POLICY.official } },
     feeSharing: {
       program: PUMP_FEE_PROGRAM_ID, verifiedTokens: i.verified, changedTokens: i.changed,
-      howToVerify: "Open a coin's fee configuration address on a Solana explorer. It must be owned by the Pump fee program, list the treasury at 90%, and show that its admin is revoked.",
+      howToVerify: env.direct
+        ? 'Verify the Pump fee configuration lists the two mint-specific donation escrows at 5,000 basis points each and has revoked admin authority.'
+        : "Open a coin's fee configuration address on a Solana explorer. It must be owned by the Pump fee program, list the treasury as the sole recipient at 100%, and show that its admin is revoked.",
       caveat: 'The split is locked against the creator and WishTree. Pump.fun can still reassign a coin through its own community-takeover process, so WishTree re-checks every coin and flags any change.',
     },
     collections: payouts.map((p) => collectionView(p, env.network)), donations: i.donations.map((x: any) => donationView(x, env.network)), otherOutflows: amount(i.other_out), updatedAt: new Date().toISOString(),

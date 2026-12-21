@@ -1,4 +1,4 @@
-// Creates and freezes the WishTree lookup table. One-time setup per network; costs about 0.0044 SOL.
+// Creates and freezes the WishTree lookup table. One-time setup per network; funds a rent-exempt account and pays the transaction fee.
 //   SOLANA_RPC_URL=... PAYER_KEYPAIR=./payer.json npm run lookup-table
 // On mainnet it also needs CONFIRM_MAINNET=yes. The payer gets no lasting power: the table is frozen at once.
 import { readFileSync } from 'node:fs';
@@ -19,6 +19,10 @@ const tx = new VersionedTransaction(new TransactionMessage({ payerKey: payer.pub
   AddressLookupTableProgram.extendLookupTable({ payer: payer.publicKey, authority: payer.publicKey, lookupTable: table, addresses: LAUNCH_TABLE_ADDRESSES.map((a) => new PublicKey(a)) }),
   AddressLookupTableProgram.freezeLookupTable({ lookupTable: table, authority: payer.publicKey }),
 ] }).compileToV0Message());
+const rent = await c.getMinimumBalanceForRentExemption(56 + 32 * LAUNCH_TABLE_ADDRESSES.length);
+const fee = (await c.getFeeForMessage(tx.message, 'confirmed')).value;
+if (fee == null) throw new Error('Cannot quote the transaction fee.');
+console.log('Frozen table deposit:', rent, 'lamports. Network fee:', fee, 'lamports.');
 tx.sign([payer]);
 const signature = await c.sendTransaction(tx);
 console.log('Sent', signature);

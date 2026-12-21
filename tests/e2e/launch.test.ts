@@ -70,10 +70,10 @@ describe.sequential('launch to donation on a fork of devnet', () => {
     expect(await chainProblems({ ...env, lookupTable: await c.makeTable(evil) }, deps.rpc)).toEqual(['Lookup table contents are wrong.']);
   }, 60_000);
 
-  it('creates the coin and the locked 90/5/5 split in one approval', async () => {
+  it('creates the coin and the locked treasury allocation in one approval', async () => {
     const states: string[] = []; first = await launch(alice, TOKEN, (s) => states.push(s)); coin = first.mint;
     expect(first.done).toMatchObject({ state: 'verified', nextAction: 'done', pumpUrl: `https://pump.fun/coin/${coin.toBase58()}` });
-    expect(first.done.feeSharing).toMatchObject({ status: 'verified', authorityRevoked: true, shareholders: [{ address: env.treasury, shareBps: 9000 }, { address: alice.publicKey.toBase58(), shareBps: 500 }, { address: env.operations, shareBps: 500 }] });
+    expect(first.done.feeSharing).toMatchObject({ status: 'verified', authorityRevoked: true, shareholders: [{ address: env.treasury, shareBps: 10000 }] });
     // cross-check our own decoder with the official SDK
     const acct = (await c.conn.getAccountInfo(new PublicKey(sharingConfigAddress(coin.toBase58()))))!; const sdk = pump.PUMP_SDK.decodeSharingConfig(acct);
     expect(decodeSharingConfig(acct.data)!.shareholders).toEqual(sdk.shareholders.map((h) => ({ address: h.address.toBase58(), shareBps: h.shareBps }))); expect(sdk.adminRevoked).toBe(true); expect(pump.isSharingConfigEditable({ sharingConfig: sdk })).toBe(false);
@@ -87,7 +87,7 @@ describe.sequential('launch to donation on a fork of devnet', () => {
   });
 
   it('makes the split impossible to change afterwards', async () => {
-    const ix = await pump.PUMP_SDK.updateFeeShares({ authority: alice.publicKey, mint: coin, currentShareholders: [treasury.publicKey, alice.publicKey, ops.publicKey], newShareholders: [{ address: alice.publicKey, shareBps: 10_000 }], bondingCurveComplete: false });
+    const ix = await pump.PUMP_SDK.updateFeeShares({ authority: alice.publicKey, mint: coin, currentShareholders: [treasury.publicKey], newShareholders: [{ address: alice.publicKey, shareBps: 10_000 }], bondingCurveComplete: false });
     await expect(c.send([ix], [alice])).rejects.toThrow(/6009|0x1779|revoked/);
   });
 
@@ -112,7 +112,7 @@ describe.sequential('launch to donation on a fork of devnet', () => {
     await signAndSubmit(api, s, w, tx); expect((await trackLaunch(api, s.prepared.launchId, () => undefined, { intervalMs: 300 })).state).toBe('verified');
   }, 60_000);
 
-  it('collects bonding-curve fees 90/5/5 and books them once', async () => {
+  it('collects all bonding-curve creator fees and books them once', async () => {
     await buy(coin, 0.5); await buy(coin, 0.3, true); // old-style and v3 trades keep fees in different places
     const [st] = await readFeeStates(deps.rpc, [coin.toBase58()]); expect(st.pending).toBeGreaterThan(0n); expect(st.curve!.unsweptCreatorFee).toBeGreaterThan(0n);
     deps.env.minCollectLamports = st.pending + 1n; expect((await collectDue(deps)).sent).toHaveLength(0); // too small to be worth it
@@ -123,7 +123,7 @@ describe.sequential('launch to donation on a fork of devnet', () => {
     expect((await collectDue(deps)).sent).toHaveLength(0); // one in flight per coin
     await c.finalized(rep.sent[0].signature); expect(await settleCollections(deps)).toBe(1);
     const [t1, a1, o1] = await Promise.all([lam(treasury.publicKey), lam(alice.publicKey), lam(ops.publicKey)]); const [t, a, o] = [t1 - t0, a1 - a0, o1 - o0];
-    expect(Number(t) / Number(t + a + o)).toBeCloseTo(0.9, 6); expect(a).toBe(o);
+    expect(t).toBeGreaterThan(0n); expect(a).toBe(0n); expect(o).toBe(0n);
     const scan = await scanTreasury(deps, { pageSize: 3, pages: 20 }); expect(scan.failed).toBe(0); expect(scan.booked).toBeGreaterThan(0);
     expect(await scanTreasury(deps)).toMatchObject({ booked: 0, failed: 0 }); // replay books nothing
     const [p] = await db.db.payouts(5); expect(p).toMatchObject({ signature: rep.sent[0].signature, mint: coin.toBase58(), charity: t.toString(), creator: a.toString(), operations: o.toString() });
@@ -182,7 +182,7 @@ describe.sequential('launch to donation on a fork of devnet', () => {
     c.net.setAccount(cfg, acct.lamports, acct.data, acct.owner.toBase58()); await sleep(1500); await recheckFeeSharing(deps); expect((await api.token(coin.toBase58())).feeSharing.status).toBe('verified');
   }, 60_000);
 
-  it('works with a multisig vault (a program-derived address) as treasury, and launches the official 90/10 token for admins only', async () => {
+  it('works with a multisig vault (a program-derived address) as treasury, and launches the official charity token for admins only', async () => {
     const vault = PublicKey.findProgramAddressSync([Buffer.from('vault')], SystemProgram.programId)[0]; c.fund(vault, 0.01);
     const e2 = { ...env, treasury: vault.toBase58(), treasuryApproved: vault.toBase58() }; const s2 = await serve(() => ({ ...deps, env: e2 }), () => e2);
     try {
@@ -190,7 +190,7 @@ describe.sequential('launch to donation on a fork of devnet', () => {
       await expect(createApi(s2.url, fromIp).prepare(body)).rejects.toMatchObject({ code: 'unauthorized' });
       const authed = createApi(s2.url, (u, i) => fromIp(u, { ...i, headers: { ...(i?.headers as object), authorization: `Bearer ${env.adminToken}` } })); const pin = { ...pinned, treasury: e2.treasury };
       const s = await startLaunch(authed, pin, body.wallet, body.token, body.image, 'official'); const { tx } = await buildLaunch(authed, pin, s); await signAndSubmit(authed, s, await wallet(alice), tx);
-      const p = await trackLaunch(authed, s.prepared.launchId, () => undefined, { intervalMs: 300 }); expect(p.feeSharing!.shareholders).toEqual([{ address: vault.toBase58(), shareBps: 9000 }, { address: env.operations, shareBps: 1000 }]);
+      const p = await trackLaunch(authed, s.prepared.launchId, () => undefined, { intervalMs: 300 }); expect(p.feeSharing!.shareholders).toEqual([{ address: vault.toBase58(), shareBps: 10000 }]);
     } finally { s2.server.close(); }
   }, 90_000);
 

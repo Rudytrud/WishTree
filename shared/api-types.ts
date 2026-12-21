@@ -15,7 +15,7 @@ export type ErrorCode =
 export interface ApiErrorBody { error: ErrorCode; message: string; fields?: FieldErrors; reasons?: BlockedReason[] }
 
 export type BlockedReason =
-  | 'launch_disabled' | 'launch_paused' | 'no_database' | 'no_rpc' | 'no_site_url' | 'no_treasury' | 'no_operations_wallet' | 'wallets_overlap'
+  | 'legacy_fee_config' | 'launch_disabled' | 'launch_paused' | 'no_database' | 'no_rpc' | 'no_site_url' | 'no_treasury' | 'no_operations_wallet' | 'wallets_overlap'
   | 'no_lookup_table' | 'treasury_not_approved' | 'chain_check_failed';
 
 // ---- launchpad ------------------------------------------------------------------------------------------
@@ -26,7 +26,7 @@ export interface LaunchStatusResponse {
   lookupTable: string | null;
   allocation: { charityBps: number; creatorBps: number; operationsBps: number };
 }
-export interface PrepareRequest { wallet: string; token: TokenInput; image: string /* data:image/png;base64,... */; kind?: LaunchKind }
+export interface PrepareRequest { mint?: string; wallet: string; token: TokenInput; image: string /* data:image/png;base64,... */; kind?: LaunchKind }
 export interface PrepareResponse { launchId: string /* secret: keep in this browser only */; token: TokenInput; metadataUri: string; imageUrl: string; expiresAt: string; shareholders: Shareholder[] }
 export interface BuildRequest { launchId: string; mint: string }
 export interface FeeLine { label: string; amount: Amount; note: string }
@@ -76,6 +76,15 @@ export interface ImpactResponse {
   charityAccrued: Amount;
   /** 3. Charity share that has actually landed in the treasury. Still NOT a donation. */
   charityCollected: Amount;
+  /** Equal lifetime allocations before transfers, plus any odd lamport. */
+  charityAllocation: { marineToysForTots: Amount; makeAWishAmerica: Amount; carried: Amount };
+  /**
+   * Per charity, read from each coin's on-chain donation escrow. `forwarded` has left the escrow for donate.gg's
+   * relay for that charity (Pump keeps this running total on-chain); `waiting` is still in the escrow.
+   * donate.gg converts and pays the charity afterwards and keeps a processing fee, so this is not a charity receipt.
+   */
+  byCharity: { name: string; forwarded: Amount; waiting: Amount }[];
+  escrowAsOf: string | null;
   /** 4. Sent on-chain from the treasury to the charity. */
   donated: Amount;
   /** 5. The part of (4) backed by a receipt from the charity. */
@@ -89,6 +98,7 @@ export interface CollectionView { signature: string; mint: string; total: Amount
 export interface TransparencyResponse {
   network: Network;
   wallets: { treasury: string | null; operations: string | null };
+  beneficiaries: { name: string; shareBps: number }[];
   charity: { name: string | null; officialPartner: boolean; disclosure: string };
   allocation: Record<LaunchKind, { charityBps: number; creatorBps: number; operationsBps: number }>;
   feeSharing: { program: string; verifiedTokens: number; changedTokens: number; howToVerify: string; caveat: string };

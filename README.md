@@ -1,6 +1,6 @@
 # WishTree backend
 
-Charitable launchpad on Solana. Anyone can launch a native Pump.fun coin, and its creator fees are split by Pump's own fee-sharing program: **90% charity, 5% creator, 5% WishTree operations** ($WISH itself: 90% charity, 10% operations). The split is written and locked in the same transaction that creates the coin.
+Every coin launched on WishTree locks 100% of its Pump.fun creator fees on-chain: 50% to Marine Toys for Tots Foundation and 50% to Make-A-Wish America, through Pump's own Charity Coins donation escrows and donate.gg. The launcher and WishTree receive nothing. A daily job pays waiting fees into the escrows and forwards them to donate.gg; anyone can do the same at any time. donate.gg converts to USD, keeps a processing fee (reported as 10% for Pump.fun charity coins) and pays the charities. See docs/OPERATIONS.md.
 
 **Status: launches are off.** Nothing has run on mainnet. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for what is left.
 

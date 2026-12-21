@@ -4,15 +4,15 @@
 //                 ^          |            |
 //                 +-- expired/rebuild ----+   (only after the chain proves nothing landed)
 //
-// Coin creation, fee-sharing setup and the locked 90/5/5 split are ONE atomic transaction, so a launch
+// Coin creation, fee-sharing setup and the locked treasury allocation are ONE atomic transaction, so a launch
 // either exists with its final split or does not exist at all. Every change of state is a compare-and-set in
 // the database, and "verified" is only ever written after re-reading finalized chain state.
 import { createHash, createPublicKey, randomBytes, verify as edVerify } from 'node:crypto';
 import { VersionedTransaction } from '@solana/web3.js';
 import { base58Encode } from '../shared/encoding.js';
-import { shareholdersFor, type LaunchKind } from '../shared/fees.js';
+import { sameShareholders, shareholdersFor, type LaunchKind } from '../shared/fees.js';
 import { isWallet, sanitizeToken } from '../shared/input.js';
-import { MAX_LAUNCH_COST_LAMPORTS, MAX_TRANSACTION_BYTES, TOKEN_2022_PROGRAM_ID, bondingCurveAddress, checkFeeSharing, checkLaunchTransaction, sharingConfigAddress, type FeeSharingProof, type LaunchSpec } from '../shared/pump.js';
+import { donationShares, MAX_LAUNCH_COST_LAMPORTS, MAX_TRANSACTION_BYTES, TOKEN_2022_PROGRAM_ID, bondingCurveAddress, checkFeeSharing, checkLaunchTransaction, sharingConfigAddress, type FeeSharingProof, type LaunchSpec } from '../shared/pump.js';
 import type { BuildResponse, FeeLine, FeeSharingView, LaunchProgress, NextAction, PrepareRequest, PrepareResponse } from '../shared/api-types.js';
 import { amount } from './format.js';
 import { ApiError } from './errors.js';
@@ -29,7 +29,7 @@ const EXPIRY_MARGIN_BLOCKS = 20; // extra finalized blocks before a missing tran
 const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
 const clock = (d: Deps) => (d.now ?? Date.now)();
 
-export const specOf = (l: Launch, lookupTable: string, mint = l.mint!): LaunchSpec => ({ wallet: l.creator_wallet, mint, name: l.name, ticker: l.ticker, metadataUri: l.metadata_uri, shareholders: l.shareholders, lookupTable });
+export const specOf = (l: Launch, lookupTable: string, mint = l.mint!): LaunchSpec => ({ direct: sameShareholders(l.shareholders, donationShares(mint)), wallet: l.creator_wallet, mint, name: l.name, ticker: l.ticker, metadataUri: l.metadata_uri, shareholders: l.shareholders, lookupTable });
 export const pumpUrl = (mint: string) => `https://pump.fun/coin/${mint}`;
 
 // ---- prepare ------------------------------------------------------------------------------------------------
@@ -43,7 +43,9 @@ export async function prepare(d: Deps, body: Partial<PrepareRequest>, isAdmin: b
   if (!png) errors.image = 'Use a PNG image between 64 and 2048 pixels, up to 1 MB.';
   if (Object.keys(errors).length) throw new ApiError(400, 'invalid_input', 'Some details need fixing.', { fields: errors });
 
-  const shareholders = shareholdersFor(kind, { treasury: d.env.treasury!, operations: d.env.operations!, creator: body.wallet! });
+  const direct = d.env.direct;
+  if (direct && (!isWallet(body.mint) || body.mint === body.wallet)) throw new ApiError(400, 'bad_request', 'A fresh mint is required.');
+  const shareholders = direct ? donationShares(body.mint!) : shareholdersFor(kind, { treasury: d.env.treasury!, operations: d.env.operations!, creator: body.wallet! });
   const launchId = randomBytes(24).toString('base64url'); // bearer secret; only its hash is stored
   const assetId = randomBytes(16).toString('base64url'); // public, reveals nothing about launchId
   const imageUrl = `${d.env.siteUrl}/api/asset/${assetId}.png`;
@@ -71,7 +73,8 @@ export async function build(d: Deps, launchId: unknown, mint: unknown): Promise<
   if (!['prepared', 'built', 'expired'].includes(l.state)) throw new ApiError(409, 'already_submitted', 'This launch was already signed. Check its progress instead.');
   if (!l.first_submitted_at && Date.parse(l.expires_at) < clock(d)) throw new ApiError(410, 'launch_expired', 'This launch expired. Start again.');
   // Fee wallets may not drift between prepare and build.
-  const now = shareholdersFor(l.kind, { treasury: d.env.treasury!, operations: d.env.operations!, creator: l.creator_wallet });
+  if (l.network !== d.env.network) throw new ApiError(409, 'conflict', 'Wrong network.');
+  const now = d.env.direct ? donationShares(mint) : shareholdersFor(l.kind, { treasury: d.env.treasury!, operations: d.env.operations!, creator: l.creator_wallet });
   if (JSON.stringify(now) !== JSON.stringify(l.shareholders.map(({ address, shareBps }) => ({ address, shareBps })))) throw new ApiError(410, 'launch_expired', 'The fee wallets were updated. Start again.');
   // After a first submission the coin address is locked: the same address can never be created twice on-chain,
   // so even an old transaction that lands late cannot turn into a second coin.
@@ -264,7 +267,7 @@ export function progressOf(l: Launch): LaunchProgress {
     built: ['build_and_sign', l.fail_reason ?? 'Waiting for your wallet approval.'],
     submitted: ['wait', 'Sent to Solana. Waiting for it to land.'],
     confirmed: ['wait', 'Live on Solana. Waiting for final confirmation of the charity split.'],
-    verified: ['done', 'Verified. 90% of creator fees are locked to charity.'],
+    verified: ['done', 'Verified. 100% of creator fees are locked to charity.'],
     expired: ['build_and_sign', `${l.fail_reason ?? 'The last attempt expired.'} You can sign again.`],
     failed: ['start_over', l.fail_reason ?? 'This launch could not be verified.'],
   };

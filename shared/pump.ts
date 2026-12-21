@@ -33,9 +33,9 @@ export const LAMPORTS_PER_SOL = 1_000_000_000;
 export const TOKEN_DECIMALS = 6;
 export const INITIAL_REAL_TOKEN_RESERVES = 793_100_000_000_000n;
 export const MAX_TRANSACTION_BYTES = 1232;
-/** Hard ceilings a wallet will ever be asked to approve. 400k units is ~1.6x the measured 246k. */
-export const MAX_COMPUTE_UNIT_LIMIT = 400_000;
-export const MAX_COMPUTE_UNIT_PRICE = 5_000_000n; // micro-lamports; worst case 0.002 SOL of priority fee
+/** Hard ceilings a wallet will ever be asked to approve. A two-charity launch measured 290k-397k units over 150 random coins (address derivation varies per coin). */
+export const MAX_COMPUTE_UNIT_LIMIT = 600_000;
+export const MAX_COMPUTE_UNIT_PRICE = 5_000_000n; // micro-lamports; worst case 0.003 SOL of priority fee at the 600k ceiling
 export const MAX_LAUNCH_COST_LAMPORTS = 50_000_000; // refuse to offer a launch that would cost more than 0.05 SOL
 
 // ---- addresses --------------------------------------------------------------------------------------
@@ -70,7 +70,55 @@ export const LAUNCH_TABLE_ADDRESSES: readonly string[] = [
 ];
 
 // ---- the launch transaction ---------------------------------------------------------------------------
+// Pinned single-beneficiary campaigns. The receiving accounts depend on the new mint.
+export const DONATIONS = [
+  { id: '1756826b-8b9b-5f09-a95c-98ff34592a89', config: 'F8pUHPJvb2EmrW5zuUfQKBJbtyJLUGKeHQoRHoULuFBC' },
+  { id: '9b4dae4e-d8c1-4322-a594-35a4858296b2', config: 'BN5zs4C4zce2XBL3QjqV7LTjE51822i2jX4TPQ8DjM3v' },
+] as const;
+export const DONATION_NAMES = ['Marine Toys for Tots Foundation', 'Make-A-Wish America'] as const;
+export const donationEscrowAddress = (mint: string, config: string) => pda(PUMP_FEE_PROGRAM_ID, utf8('donation-fee-pda'), key(mint), key(config));
+export const donationShares = (mint: string) => DONATIONS.map(({config}) => ({
+  address: donationEscrowAddress(mint, config), shareBps: 5000,
+}));
+
+// ---- forwarding an escrow to donate.gg ---------------------------------------------------------------
+/** donate.gg's Donation Relay. The Pump fee program only accepts this address, on mainnet and devnet alike. */
+export const DONATION_RELAY_PROGRAM_ID = 'RLAYHr9TRFcKB2ubYQhspcnXiaGpaVzNQvHytt47RZu';
+const CRANK_DISC = Uint8Array.of(220, 10, 189, 167, 169, 17, 25, 69);
+const ESCROW_DISC = Uint8Array.of(246, 197, 96, 9, 193, 30, 93, 115);
+/** Rent-exempt minimum of a 218-byte escrow account. Anything above it is waiting to be forwarded. */
+export const ESCROW_RENT_LAMPORTS = 1_757_680;
+const relay = (...seeds: Uint8Array[]) => pda(DONATION_RELAY_PROGRAM_ID, ...seeds);
+/**
+ * The permissionless `crank_donation_fee_pda` that moves one charity escrow into donate.gg's relay for that
+ * charity, rebuilt byte for byte without the SDK. Anyone may send it; it can only ever move money onward.
+ */
+export function expectedCrank(mint: string, config: string, payer: string): RawInstruction {
+  const escrow = donationEscrowAddress(mint, config);
+  const debouncer = relay(utf8('debouncer_v1'), key(config), key(WSOL_MINT));
+  return {
+    program: PUMP_FEE_PROGRAM_ID,
+    accounts: [FEE_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID, payer, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, ATA_PROGRAM_ID, 'SysvarRent111111111111111111111111111111111',
+      pda(PUMP_FEE_PROGRAM_ID, utf8('fee-program-global')), escrow, WSOL_MINT, ata(escrow, WSOL_MINT, TOKEN_PROGRAM_ID),
+      DONATION_RELAY_PROGRAM_ID, relay(utf8('__event_authority')), relay(utf8('mint_whitelist_v1')),
+      relay(utf8('epoch_tracker_v1'), key(config), key(WSOL_MINT)), debouncer, ata(debouncer, WSOL_MINT, TOKEN_PROGRAM_ID)],
+    data: CRANK_DISC.slice(),
+  };
+}
+export interface DonationEscrow { config: string; mint: string; quoteMint: string; creator: string; totalDonated: bigint }
+export function decodeDonationEscrow(d: Uint8Array): DonationEscrow | null {
+  if (d.length < 146 || !startsWith(d, ESCROW_DISC)) return null;
+  const k = (o: number) => base58Encode(d.subarray(o, o + 32));
+  return { config: k(10), mint: k(42), quoteMint: k(74), creator: k(106), totalDonated: view(d).getBigUint64(138, true) };
+}
+/** Money in an escrow that has not been forwarded yet: lamports above rent, plus any wrapped SOL left in its token account. */
+export function escrowWaiting(escrow: { lamports: number } | null, escrowAta: { data: Uint8Array } | null): bigint {
+  const bare = BigInt(Math.max(0, (escrow?.lamports ?? 0) - ESCROW_RENT_LAMPORTS));
+  const wrapped = escrowAta && escrowAta.data.length >= 72 ? view(escrowAta.data).getBigUint64(64, true) : 0n;
+  return bare + wrapped;
+}
 export interface LaunchSpec {
+  direct?: boolean;
   wallet: string;
   mint: string;
   name: string;
@@ -83,10 +131,17 @@ export interface RawInstruction { program: string; accounts: string[]; data: Uin
 
 const borshString = (s: string) => { const b = utf8(s); const n = new Uint8Array(4); view(n).setUint32(0, b.length, true); return concat(n, b); };
 
-/** The only three Pump instructions a WishTree launch may contain, byte for byte. */
+/** The only Pump instructions a WishTree launch may contain, byte for byte. */
 export function expectedLaunchInstructions(s: LaunchSpec): RawInstruction[] {
   const curve = bondingCurveAddress(s.mint);
   const config = sharingConfigAddress(s.mint);
+  const deposits: RawInstruction[] = s.direct ? DONATIONS.map(({config: recipient}, i) => ({
+    program: PUMP_FEE_PROGRAM_ID,
+    accounts: [FEE_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID, s.wallet, SYSTEM_PROGRAM_ID,
+      pda(PUMP_FEE_PROGRAM_ID, utf8('fee-program-global')), donationShares(s.mint)[i].address,
+      recipient, s.mint, curve, canonicalPoolAddress(s.mint), config],
+    data: Uint8Array.of(244,139,16,88,14,255,122,26),
+  })) : [];
   const shares = new Uint8Array(4 + s.shareholders.length * 34);
   view(shares).setUint32(0, s.shareholders.length, true);
   s.shareholders.forEach((h, i) => { shares.set(key(h.address), 4 + i * 34); view(shares).setUint16(36 + i * 34, h.shareBps, true); });
@@ -98,6 +153,7 @@ export function expectedLaunchInstructions(s: LaunchSpec): RawInstruction[] {
       // trailing 11 zero bytes: no mayhem mode, no cashback, standard creator fee, no holder-reward redirect
       data: concat(DISC.createV2, borshString(s.name), borshString(s.ticker), borshString(s.metadataUri), key(s.wallet), new Uint8Array(11)),
     },
+    ...deposits,
     {
       program: PUMP_FEE_PROGRAM_ID,
       accounts: [FEE_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID, s.wallet, PUMP_GLOBAL, s.mint, config, SYSTEM_PROGRAM_ID, curve, PUMP_PROGRAM_ID, PUMP_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID /* no pool yet */, PUMP_AMM_PROGRAM_ID, AMM_EVENT_AUTHORITY],
@@ -118,6 +174,7 @@ export function expectedLaunchInstructions(s: LaunchSpec): RawInstruction[] {
  * instructions, a different recipient or percentage, extra signers and oversized fees all fail.
  */
 export function checkLaunchTransaction(tx: VersionedTransaction, s: LaunchSpec): string | null {
+  if (s.direct && !sameShareholders(s.shareholders, donationShares(s.mint))) return 'Invalid charity destinations.';
   const bad = allocationError(s.shareholders);
   if (bad) return bad;
   const m = tx.message;
@@ -143,12 +200,12 @@ export function checkLaunchTransaction(tx: VersionedTransaction, s: LaunchSpec):
   if (limit !== 1) return 'Compute limit is missing.';
   const want = expectedLaunchInstructions(s);
   if (ixs.length - i !== want.length) return 'Transaction contains missing or extra instructions.';
-  const names = ['coin creation', 'fee-sharing setup', 'fee split'];
+  const names = ['coin creation', ...(s.direct ? ['Toys for Tots escrow', 'Make-A-Wish escrow'] : []), 'fee-sharing setup', 'fee split'];
   for (let n = 0; n < want.length; n++) {
     const got = ixs[i + n];
     if (keys[got.programIdIndex] !== want[n].program) return `Unexpected program in the ${names[n]} step.`;
     if (got.accountKeyIndexes.length !== want[n].accounts.length || got.accountKeyIndexes.some((k, j) => keys[k] !== want[n].accounts[j])) return `Unexpected accounts in the ${names[n]} step.`;
-    if (!bytesEqual(got.data, want[n].data)) return n === 2 ? 'The fee split does not match the WishTree allocation.' : `Unexpected details in the ${names[n]} step.`;
+    if (!bytesEqual(got.data, want[n].data)) return n === want.length - 1 ? 'The fee split does not match the WishTree allocation.' : `Unexpected details in the ${names[n]} step.`;
   }
   return null;
 }
