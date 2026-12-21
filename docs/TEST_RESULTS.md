@@ -26,7 +26,9 @@ What the charity suite proves on the real programs:
 
 Measured separately: over 150 random coin addresses the launch used 290,389 to 396,889 compute units (median 317,417). The default limit is now 500,000.
 
-The keeper cost above includes about 0.01 SOL of one-time rent. That covers donate.gg relay accounts which exist on mainnet but not on devnet. The mainnet-fork job measures the real figure.
+The keeper cost above includes about 0.01 SOL of one-time rent. That covers donate.gg relay accounts which exist on mainnet but not on devnet.
+
+GitHub Actions run 50874025292 also ran all 25 chain tests against a local fork of mainnet's live programs, and all passed. There a launch cost **0.01523984 SOL** and the keeper paid **0.00298688 SOL** for one payout plus both forwards. Most of that is first-time token-account rent per coin; later forwards cost only network fees. No mainnet transaction was sent.
 
 On 2026-12-21, donate.gg's public API confirmed config `F8pUHPJvb2EmrW5zuUfQKBJbtyJLUGKeHQoRHoULuFBC` holds only Marine Toys for Tots Foundation and config `BN5zs4C4zce2XBL3QjqV7LTjE51822i2jX4TPQ8DjM3v` holds only Make-A-Wish America. Each had weight 100 and was available. Both charities showed settled payouts.
 
