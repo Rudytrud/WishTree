@@ -1,0 +1,7 @@
+CREATE TABLE tracker (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ mint TEXT NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 0,
+ refresh_at INTEGER NOT NULL DEFAULT 0,
+ snapshot TEXT NOT NULL DEFAULT '{}'
+);

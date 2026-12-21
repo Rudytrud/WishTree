@@ -1,0 +1,32 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>WishTree · Fee tracking</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#061715;color:#faf9eb;font:16px/1.5 system-ui}main{max-width:560px;margin:10vh auto;padding:24px}a{color:#ffda92}h1{letter-spacing:-.05em;line-height:1.05;font-size:40px}p{color:#ccdad5}label{font-weight:600}button,input{display:block;width:100%;font:inherit;padding:14px;border-radius:12px;margin:10px 0 20px}input{background:#122824;color:inherit;border:1px solid #79918c}button{background:#faf9eb;color:#061715;font-weight:700;border:none;cursor:pointer}footer{font-size:14px}#state{color:#ffda92;overflow-wrap:anywhere}</style>
+<main><a href="/">← WishTree</a><h1>Track charity fees</h1><p>Enter the public Solana mint once. Both bars will update from settled SOL donations for this coin.</p>
+<form><label>Contract address (CA)<input required name=mint autocomplete=off autocapitalize=none spellcheck=false minlength=32 maxlength=90 placeholder="Paste your public mint address"></label><button disabled>Save and track</button></form>
+<p role=status id=state>Checking setup…</p><footer>Read-only tracking. No wallet connection or signing needed. Saving a different CA switches both bars to that coin.</footer></main>
+<script>
+const form=document.querySelector('form'),field=form.elements.mint,button=form.querySelector('button'),note=document.querySelector('#state')
+let saved=''
+async function load(save=false){
+ button.disabled=true
+ try{
+  if(save){
+   field.value=field.value.trim()
+   const r=await fetch('/api/mint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mint:field.value.trim()})})
+   if(!r.ok){note.textContent=r.status===400?'Enter a valid Solana mint address.':'Could not save. Check your owner sign-in.';return}
+   saved=field.value.trim()
+   note.textContent='CA saved. Looking for settled donations…'
+  }
+  const r=await fetch('/api/charity-transfers',{cache:'no-store'})
+  if(!r.ok)throw Error()
+  const data=await r.json()
+  if(data.mint&&!saved){saved=data.mint;if(!field.value)field.value=saved}
+  note.textContent=({prelaunch:'No CA saved yet.',waiting:'CA saved. Waiting for this coin to appear in the donation records.',syncing:'CA saved. Loading donation history…',confirmed:'Tracking active. View the totals on WishTree.',paused:'CA saved. Updates paused. Retrying automatically.',unmatched:'CA saved. No matching charity records yet. Check the mint and recipient selection.'})[data.status]
+ }catch{note.textContent='Could not refresh tracking status. Retrying automatically.'}
+ finally{button.disabled=false}
+}
+form.onsubmit=e=>{e.preventDefault();load(true)}
+load()
+setInterval(()=>{if(!document.hidden&&!button.disabled&&field.value===saved)load()},30000)
+</script></html>
