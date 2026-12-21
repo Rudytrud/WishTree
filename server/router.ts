@@ -10,7 +10,6 @@ import { ApiError } from './errors.js';
 import { buildPublicPayout, collectDue, recheckFeeSharing, scanTreasury, settleCollections } from './fees.js';
 import { donateDue } from './donate.js';
 import { charityTransfers } from './transfers.js';
-import { createLookupTable } from './setup.js';
 import { advance, build, findLaunch, prepare, progressOf, recover, submit, type Deps } from './launch.js';
 import { refreshMarkets } from './market.js';
 import { readiness, statusBody } from './readiness.js';
@@ -83,7 +82,6 @@ export const ROUTES: Route[] = [
   { method: 'POST', path: /^admin\/donations$/, bucket: B.admin, auth: 'admin', needs: 'chain', async run(c) { return { status: 201, body: await addDonation(c.deps, c.body) }; } },
   { method: 'POST', path: /^admin\/donations\/receipt$/, bucket: B.admin, auth: 'admin', needs: 'db', async run(c) { return { body: await addReceipt(c.deps, c.body) }; } },
   // ---- scheduled work
-  { method: 'POST', path: /^admin\/lookup-table$/, bucket: null, auth: 'cron', needs: 'chain', run: async (c) => ({ body: await createLookupTable(c.deps) }) },
   { method: 'GET', path: /^cron\/run$/, bucket: null, auth: 'cron', needs: 'chain', run: async (c) => ({ body: await runCron(c.deps) }) },
 ];
 
