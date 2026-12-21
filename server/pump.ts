@@ -2,7 +2,7 @@
 // which does not use the SDK.
 import { createRequire } from 'node:module';
 import { AddressLookupTableAccount, ComputeBudgetProgram, PublicKey, TransactionMessage, VersionedTransaction, type TransactionInstruction } from '@solana/web3.js';
-import { LAUNCH_TABLE_ADDRESSES, type LaunchSpec } from '../shared/pump.js';
+import { DONATIONS, LAUNCH_TABLE_ADDRESSES, type LaunchSpec } from '../shared/pump.js';
 
 const require = createRequire(import.meta.url);
 // The SDK's ESM build fails under Node ("Named export 'BN' not found"), so its CommonJS build is loaded.
@@ -18,6 +18,8 @@ export async function launchInstructions(s: LaunchSpec): Promise<TransactionInst
   const creator = new PublicKey(s.wallet); const mint = new PublicKey(s.mint);
   return [
     await PUMP_SDK.createV2Instruction({ mint, name: s.name, symbol: s.ticker, uri: s.metadataUri, creator, user: creator, mayhemMode: false }),
+    ...(s.direct ? await Promise.all(DONATIONS.map(({config}) =>
+      PUMP_SDK.createDonationFeePda({ coinCreator: creator, mint, configId: new PublicKey(config) }))) : []),
     await PUMP_SDK.createFeeSharingConfig({ creator, mint, pool: null }),
     await PUMP_SDK.updateFeeShares({ authority: creator, mint, currentShareholders: [creator], newShareholders: s.shareholders.map((h) => ({ address: new PublicKey(h.address), shareBps: h.shareBps })), bondingCurveComplete: false }),
   ];

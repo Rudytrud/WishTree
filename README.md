@@ -1,6 +1,6 @@
 # WishTree backend
 
-Charitable launchpad on Solana. Anyone can launch a native Pump.fun coin, and its creator fees are split by Pump's own fee-sharing program: **90% charity, 5% creator, 5% WishTree operations** ($WISH itself: 90% charity, 10% operations). The split is written and locked in the same transaction that creates the coin.
+Mainnet builds route creator fees to two mint-specific charity escrows, 50% for Marine Toys for Tots and 50% for Make-A-Wish America. The creator and operations receive zero. The test network uses a single test treasury. Track actual settlement separately from the configured split.
 
 **Status: launches are off.** Nothing has run on mainnet. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for what is left.
 

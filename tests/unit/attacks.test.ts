@@ -19,7 +19,7 @@ describe('launch transaction validator', () => {
     expect(checkLaunchTransaction(await make(), spec)).toBeNull(); expect(checkLaunchTransaction(await make(spec, undefined, { ...opt, microLamports: 0 }), spec)).toBeNull();
     const long = { ...spec, name: 'N'.repeat(32), ticker: 'T'.repeat(10) }; const tx = await make(long); expect(checkLaunchTransaction(tx, long)).toBeNull(); expect(tx.serialize().length).toBeLessThanOrEqual(MAX_TRANSACTION_BYTES - 200);
   });
-  it('refuses a replaced charity wallet', () => refuse(make(shares([[attacker, 9000], [spec.wallet, 500], [operations, 500]])), /fee split/));
+  it('refuses a replaced charity wallet', () => refuse(make(shares([[attacker, 10000]])), /fee split/));
   it('refuses a reduced charity share', async () => { await refuse(make(shares([[treasury, 8999], [spec.wallet, 501], [operations, 500]])), /fee split/); await refuse(make(shares([[treasury, 500], [spec.wallet, 9000], [operations, 500]])), /fee split/); });
   it('refuses a reordered, extra or missing recipient', async () => { await refuse(make(shares([[spec.wallet, 500], [treasury, 9000], [operations, 500]])), /fee split/); await refuse(make(shares([[treasury, 9000], [spec.wallet, 400], [operations, 500], [attacker, 100]])), /fee split/); await refuse(make(shares([[treasury, 9500], [operations, 500]])), /fee split/); });
   it('refuses an expected allocation that is itself invalid', () => refuse(make(), /100%/, { ...spec, shareholders: [{ address: treasury, shareBps: 9000 }] }));

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Keypair, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
 import { base58Decode, base58Encode, concat } from '../../shared/encoding';
-import { FEE_POLICY, allocationError, shareholdersFor, splitPayout } from '../../shared/fees';
+import { FEE_POLICY, charityAllocation, allocationError, shareholdersFor, splitPayout } from '../../shared/fees';
 import { cleanText, cleanUrl, isWallet, sanitizeToken } from '../../shared/input';
 import * as P from '../../shared/pump';
 import { collectorKey, payoutProblem, readTreasuryTx } from '../../server/fees';
@@ -14,15 +14,15 @@ import { key, png, pngUrl, testEnv } from '../fixtures';
 const sdk = createRequire(import.meta.url)('@pump-fun/pump-sdk') as typeof import('@pump-fun/pump-sdk');
 
 describe('fee policy', () => {
-  it('is exactly 90/5/5 and 90/10', () => { expect(FEE_POLICY).toEqual({ community: { charityBps: 9000, creatorBps: 500, operationsBps: 500 }, official: { charityBps: 9000, creatorBps: 0, operationsBps: 1000 } }); });
+  it('routes all fees to charity for both launch kinds', () => { expect(FEE_POLICY).toEqual({ community: { charityBps: 10_000, creatorBps: 0, operationsBps: 0 }, official: { charityBps: 10_000, creatorBps: 0, operationsBps: 0 } }); });
   it('rejects invalid allocations', () => {
     const a = key(); const b = key(); const s = (...x: [string, number][]) => allocationError(x.map(([address, shareBps]) => ({ address, shareBps })));
     expect(s([a, 9000], [b, 1000])).toBeNull(); expect(s()).toMatch(/Between/); expect(s([a, 9000], [b, 999])).toMatch(/100%/); expect(s([a, 10000], [b, 0])).toMatch(/positive/); expect(s([a, 5000], [a, 5000])).toMatch(/different/); expect(s([a, 10500], [b, -500])).toMatch(/positive/); expect(s([a, 9000.5], [b, 999.5])).toMatch(/whole/);
   });
   it('splits payouts to the lamport as the program does', () => {
     const list = shareholdersFor('community', { treasury: key(), operations: key(), creator: key() });
-    expect(splitPayout(100_240_657n, list)).toEqual([90_216_593n, 5_012_032n, 5_012_032n]); // measured on-chain
-    for (const n of [0n, 1n, 19n, 20n, 999_999_937n]) { const p = splitPayout(n, list); expect(p.reduce((x, y) => x + y, 0n)).toBe(n); expect(p[0] * 10n).toBeGreaterThanOrEqual(n * 9n); }
+    expect(splitPayout(100_240_657n, list)).toEqual([100_240_657n]);
+    for (const n of [0n, 1n, 19n, 20n, 999_999_937n]) { const p = splitPayout(n, list); expect(p.reduce((x, y) => x + y, 0n)).toBe(n); expect(p).toEqual([n]); }
   });
 });
 
@@ -49,7 +49,8 @@ describe('fee-sharing proof', () => {
     expect(P.checkFeeSharing(mint, list, config(), curve())).toMatchObject({ ok: true, authorityRevoked: true });
     const no = (why: RegExp, c: any, b: any = curve()) => { const r = P.checkFeeSharing(mint, list, c, b); expect(r.ok).toBe(false); expect(r.reason).toMatch(why); };
     no(/no fee-sharing/, null); no(/not owned/, { ...config(), owner: key() }); no(/decoded/, { ...config(), data: new Uint8Array(1024) }); no(/can still be changed/, config({ revoked: false })); no(/not active/, config({ status: 0 })); no(/different coin/, config({ mint: key() }));
-    no(/do not match/, config({ shares: [list[1], list[0], list[2]] })); no(/do not match/, config({ shares: [{ ...list[0], address: key() }, list[1], list[2]] })); no(/do not match/, config({ shares: [{ ...list[0], shareBps: 8999 }, { ...list[1], shareBps: 501 }, list[2]] }));
+    no(/do not match/, config({ shares: [{ ...list[0], address: key() }] }));
+    no(/do not match/, config({ shares: [{ ...list[0], shareBps: 9999 }, { address: key(), shareBps: 1 }] }));
     no(/not routed/, config(), curve(key())); no(/bonding curve/, config(), null); no(/bonding curve/, config(), { ...curve(), owner: key() });
   });
 });
@@ -64,7 +65,13 @@ describe('treasury accounting', () => {
     return { sig: base58Encode(tx.signatures[0]), r: { slot: 1, blockTime: 1, transaction: [Buffer.from(tx.serialize()).toString('base64'), 'base64'] as [string, string], meta: { err, fee: 5000, preBalances: pre, postBalances: post, innerInstructions: [{ index: 0, instructions: inner.map((x) => ({ programIdIndex: all.indexOf(x.program ?? P.PUMP_PROGRAM_ID), accounts: [all.indexOf(x.authority ?? P.PUMP_EVENT_AUTHORITY)], data: x.data })) }] } } };
   };
   const read = (x: ReturnType<typeof chainTx>) => readTreasuryTx(x.sig, x.r, treasury);
-  it('books a genuine payout', () => expect(read(chainTx(900, [{ data: event() }]))).toMatchObject({ delta: '900', payouts: [{ mint, total: '1000', charity: '900', creator: '50', operations: '50' }] }));
+  it('books a treasury-only payout', () => expect(read(chainTx(1000, [{ data: event({list: [[treasury, 10000]]}) }]))).toMatchObject({ payouts: [{ charity: '1000', creator: '0', operations: '0' }] }));
+  it('allocates cumulative fees equally without losing a lamport', () => {
+    for (const n of [0n, 1n, 2n, 1000000000n, 10000000000000000001n]) {
+      expect(charityAllocation(n)).toEqual({ marineToysForTots: n / 2n, makeAWishAmerica: n / 2n, carried: n % 2n });
+    }
+  });
+  it('books a historical payout', () => expect(read(chainTx(900, [{ data: event() }]))).toMatchObject({ delta: '900', payouts: [{ mint, total: '1000', charity: '900', creator: '50', operations: '50' }] }));
   it('books several coins in one transaction', () => expect(read(chainTx(1800, [{ data: event() }, { data: event({ mint: key() }) }])).payouts.map((p) => p.ordinal)).toEqual([0, 1]));
   it('ignores forged events: wrong program, wrong authority, wrong configuration or a token payout', () => {
     for (const x of [{ program: key(), data: event() }, { authority: key(), data: event() }, { data: event({ config: key() }) }, { data: event({ quote: key() }) }, { data: event({ list: [[key(), 10000]] }) }]) expect(read(chainTx(5, [x])).payouts).toEqual([]);

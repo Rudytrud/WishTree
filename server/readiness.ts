@@ -1,7 +1,8 @@
 // Decides whether launches may be offered. Fails closed: any doubt about the chain or the wallets blocks them.
 import { base58Encode, view } from '../shared/encoding.js';
+import { PublicKey } from '@solana/web3.js';
 import { FEE_POLICY } from '../shared/fees.js';
-import { LAUNCH_TABLE_ADDRESSES, PUMP_AMM_PROGRAM_ID, PUMP_FEE_PROGRAM_ID, PUMP_PROGRAM_ID, SYSTEM_PROGRAM_ID } from '../shared/pump.js';
+import { DONATIONS, LAUNCH_TABLE_ADDRESSES, PUMP_AMM_PROGRAM_ID, PUMP_FEE_PROGRAM_ID, PUMP_PROGRAM_ID, SYSTEM_PROGRAM_ID } from '../shared/pump.js';
 import type { BlockedReason, LaunchStatusResponse } from '../shared/api-types.js';
 import { configProblems, type Env } from './env.js';
 import type { Account, Rpc } from './rpc.js';
@@ -32,12 +33,30 @@ export function recipientProblem(label: string, a: Account | null): string | nul
   return null;
 }
 
+export async function verifyRecipients() {
+  return Promise.all(DONATIONS.map(async ({config,id}) => {
+    const hex = Buffer.from(new PublicKey(config).toBytes()).toString('hex');
+    const response = await fetch('https://api.donate.gg/api/v2/configs/0x'+hex+'/beneficiaries', {
+      redirect: 'error', signal: AbortSignal.timeout(14000)
+    });
+    if (!response.ok) throw Error('Cannot verify charity');
+    const {items,nextCursor} = await response.json();
+    if (!Array.isArray(items) || items.length !== 1 || nextCursor || items[0].type !== 'charity' ||
+        items[0].id !== id || items[0].available !== true || String(items[0].weight) !== '100') {
+      throw Error('Unexpected charity configuration');
+    }
+    return id;
+  }));
+}
 export async function chainProblems(env: Env, rpc: Rpc): Promise<string[]> {
-  const [genesis, accts] = await Promise.all([rpc.getGenesisHash(), rpc.getAccounts([PUMP_PROGRAM_ID, PUMP_FEE_PROGRAM_ID, PUMP_AMM_PROGRAM_ID, env.lookupTable!, env.treasury!, env.operations!])]);
+  const direct = env.network === 'mainnet-beta';
+  if (direct) await verifyRecipients();
+  const [genesis, accts] = await Promise.all([rpc.getGenesisHash(), rpc.getAccounts([PUMP_PROGRAM_ID, PUMP_FEE_PROGRAM_ID, PUMP_AMM_PROGRAM_ID, env.lookupTable!, ...(direct ? [] : [env.treasury!, env.operations!])])]);
   const out: (string | null)[] = [];
   if (env.network !== 'localnet' && genesis !== GENESIS[env.network]) out.push(`The RPC endpoint is not on ${env.network}.`);
   ['Pump', 'Pump fee', 'PumpSwap'].forEach((n, i) => { if (!accts[i]?.executable) out.push(`${n} program is missing on this network.`); });
-  out.push(lookupTableProblem(accts[3]), recipientProblem('The charity treasury', accts[4]), recipientProblem('The operations wallet', accts[5]));
+  out.push(lookupTableProblem(accts[3]));
+  if (!direct) out.push(recipientProblem('The charity treasury', accts[4]), recipientProblem('The operations wallet', accts[5]));
   return out.filter((s): s is string => !!s);
 }
 

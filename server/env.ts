@@ -39,6 +39,13 @@ export function configProblems(env: Env): BlockedReason[] {
   if (!env.supabaseUrl || !env.supabaseKey || !env.dbSecret) r.push('no_database');
   if (!env.rpcUrl) r.push('no_rpc');
   if (!env.siteUrl) r.push('no_site_url');
+  if (env.network === 'mainnet-beta') {
+    // Mainnet only accepts mint-specific charity escrow accounts. A legacy
+    // treasury, operations or collection configuration must never be mixed in.
+    if (env.treasury || env.operations || env.treasuryApproved || env.collectionEnabled || env.collectorSecret) r.push('legacy_fee_config');
+    if (!env.lookupTable) r.push('no_lookup_table');
+    return r;
+  }
   if (!env.treasury) r.push('no_treasury');
   if (!env.operations) r.push('no_operations_wallet');
   if (env.treasury && env.treasury === env.operations) r.push('wallets_overlap');

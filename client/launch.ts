@@ -2,7 +2,7 @@
 import { Keypair, VersionedTransaction } from '@solana/web3.js';
 import { base64ToBytes, bytesEqual, bytesToBase64 } from '../shared/encoding.js';
 import { sameShareholders, shareholdersFor, type LaunchKind, type Shareholder } from '../shared/fees.js';
-import { checkLaunchTransaction } from '../shared/pump.js';
+import { checkLaunchTransaction, donationShares } from '../shared/pump.js';
 import type { BuildResponse, LaunchProgress, PrepareResponse, TokenInput } from '../shared/api-types.js';
 import { WishTreeError, type WishTreeApi } from './api.js';
 import type { ConnectedWallet } from './wallet.js';
@@ -11,7 +11,7 @@ import type { ConnectedWallet } from './wallet.js';
  * Values compiled into the frontend at build time. They are what makes the browser check independent: a
  * compromised API can lie about the treasury, but it cannot change what is already in the page.
  */
-export interface PinnedConfig { treasury: string; operations: string; lookupTable: string }
+export type PinnedConfig = { direct: true; lookupTable: string } | { direct?: false; treasury: string; operations: string; lookupTable: string };
 export interface LaunchSession { prepared: PrepareResponse; wallet: string; kind: LaunchKind; mint: Keypair; shareholders: Shareholder[] }
 export interface StoredLaunch { launchId: string; mint: string; name: string; ticker: string; savedAt: number }
 const KEY = 'wishtree.launch';
@@ -21,10 +21,10 @@ export function loadInterrupted(): StoredLaunch | null { try { const s = JSON.pa
 export const clearInterrupted = () => store(null);
 
 export async function startLaunch(api: WishTreeApi, pinned: PinnedConfig, wallet: string, token: TokenInput, image: string, kind: LaunchKind = 'community'): Promise<LaunchSession> {
-  const shareholders = shareholdersFor(kind, { treasury: pinned.treasury, operations: pinned.operations, creator: wallet });
-  const prepared = await api.prepare({ wallet, token, image, kind });
+  const mint = Keypair.generate(); // Ephemeral mint signer stays in this tab.
+  const shareholders = pinned.direct ? donationShares(mint.publicKey.toBase58()) : shareholdersFor(kind, { treasury: pinned.treasury, operations: pinned.operations, creator: wallet });
+  const prepared = await api.prepare({ wallet, token, image, kind, ...(pinned.direct ? { mint: mint.publicKey.toBase58() } : {}) });
   if (!sameShareholders(prepared.shareholders, shareholders)) throw new WishTreeError('transaction_rejected', 'The server returned different fee recipients. Nothing was signed.');
-  const mint = Keypair.generate(); // throwaway key for the coin address; never leaves this tab
   store({ launchId: prepared.launchId, mint: mint.publicKey.toBase58(), name: prepared.token.name, ticker: prepared.token.ticker, savedAt: Date.now() });
   return { prepared, wallet, kind, mint, shareholders };
 }
@@ -33,7 +33,7 @@ export async function startLaunch(api: WishTreeApi, pinned: PinnedConfig, wallet
 export async function buildLaunch(api: WishTreeApi, pinned: PinnedConfig, s: LaunchSession): Promise<{ built: BuildResponse; tx: VersionedTransaction }> {
   const built = await api.build(s.prepared.launchId, s.mint.publicKey.toBase58());
   const tx = VersionedTransaction.deserialize(base64ToBytes(built.transaction));
-  const refused = checkLaunchTransaction(tx, { wallet: s.wallet, mint: s.mint.publicKey.toBase58(), name: s.prepared.token.name, ticker: s.prepared.token.ticker, metadataUri: s.prepared.metadataUri, shareholders: s.shareholders, lookupTable: pinned.lookupTable });
+  const refused = checkLaunchTransaction(tx, { direct: pinned.direct, wallet: s.wallet, mint: s.mint.publicKey.toBase58(), name: s.prepared.token.name, ticker: s.prepared.token.ticker, metadataUri: s.prepared.metadataUri, shareholders: s.shareholders, lookupTable: pinned.lookupTable });
   if (refused) throw new WishTreeError('transaction_rejected', `${refused} Nothing was signed.`);
   return { built, tx };
 }

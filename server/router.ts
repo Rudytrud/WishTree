@@ -89,8 +89,8 @@ export async function runCron(d: Deps): Promise<Record<string, unknown>> {
   const step = async (name: string, f: () => Promise<unknown>) => { if ((d.now ?? Date.now)() > deadline) { out[name] = 'skipped: out of time'; return; } try { out[name] = await f(); } catch (e) { out[name] = { error: (e as Error).message.slice(0, 200) }; console.error(`[cron:${name}]`, (e as Error).message); } };
   await step('launches', async () => { let n = 0; for (const l of await d.db.launchesOpen(25)) { const a = await advance(d, l).catch(() => null); if (a && a.state !== l.state) n++; } return { moved: n }; });
   await step('settle', () => settleCollections(d));
+  if (d.env.network === 'mainnet-beta' || d.env.treasury) await step('feeSharing', () => recheckFeeSharing(d));
   if (d.env.treasury) {
-    await step('feeSharing', () => recheckFeeSharing(d));
     await step('collect', () => collectDue(d));
     await step('ledger', () => scanTreasury(d, { deadline }));
   }

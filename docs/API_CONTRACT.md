@@ -12,7 +12,7 @@ import { createApi, connectWallet, startLaunch, buildLaunch, signAndSubmit, trac
 const api = createApi();
 
 // Public addresses compiled into the page. See "Independent wallet check".
-const pinned = { treasury: import.meta.env.VITE_TREASURY, operations: import.meta.env.VITE_OPERATIONS, lookupTable: import.meta.env.VITE_LOOKUP_TABLE };
+const pinned = { direct: true, lookupTable: import.meta.env.VITE_LOOKUP_TABLE } as const; // mainnet
 
 const wallet = await connectWallet('phantom', { onChange: () => resetLaunchScreen() });
 const session = await startLaunch(api, pinned, wallet.address, { name, ticker, description }, await imageToPng(file));
@@ -44,9 +44,9 @@ If that ends in `build_and_sign` after a reload, the throwaway coin key is gone.
    | `donationsConfirmed` | "Confirmed by receipt" | |
 
 2. **`null` means unknown.** Show a dash, not zero.
-3. **Show the fee list before signing**: `built.fees`, `built.total` and the 90/5/5 recipients.
-4. **Show `feeSharing.status`.** `changed` means the coin no longer sends 90% to charity; drop its verified badge.
-5. **Show `transparency.charity.disclosure`.** Do not name a charity or use its logo unless `charity.name` is set, and do not say "official partner" unless `officialPartner` is `true`.
+3. **Show the fee list before signing**: `built.fees`, `built.total` and the two 50% donation escrows on mainnet. The test network uses a single treasury.
+4. **Show `feeSharing.status`.** `changed` means the coin no longer sends 100% to charity; drop its verified badge.
+5. **Show `transparency.charity.disclosure`.** Use `beneficiaries` for the intended allocation, avoid charity logos, and do not say "official partner" unless `officialPartner` is `true`.
 6. **Never show sample numbers** as if they were real. Before launch, real values are zero.
 7. Nothing is live until `state` is `verified`. `confirmed` is not enough.
 
@@ -90,7 +90,7 @@ Addresses and amounts below are placeholders, not real activity.
 // 200
 { "launchId": "<secret>", "token": { "name": "Sleigh Bells", "ticker": "SLEIGH", "description": "Ring ring" },
   "metadataUri": "https://wishtree.fun/api/asset/<id>.json", "imageUrl": "https://wishtree.fun/api/asset/<id>.png", "expiresAt": "2026-12-20T09:00:00.000Z",
-  "shareholders": [{ "address": "<treasury>", "shareBps": 9000 }, { "address": "<wallet>", "shareBps": 500 }, { "address": "<operations>", "shareBps": 500 }] }
+  "shareholders": [{ "address": "<treasury>", "shareBps": 10000 }] }
 
 // POST /api/launch/progress  { "launchId": "<secret>" }
 { "state": "submitted", "nextAction": "wait", "message": "Sent to Solana. Waiting for it to land.", "mint": "<mint>", "signature": "<signature>",
@@ -161,7 +161,7 @@ export type ErrorCode =
 export interface ApiErrorBody { error: ErrorCode; message: string; fields?: FieldErrors; reasons?: BlockedReason[] }
 
 export type BlockedReason =
-  | 'launch_disabled' | 'launch_paused' | 'no_database' | 'no_rpc' | 'no_site_url' | 'no_treasury' | 'no_operations_wallet' | 'wallets_overlap'
+  | 'legacy_fee_config' | 'launch_disabled' | 'launch_paused' | 'no_database' | 'no_rpc' | 'no_site_url' | 'no_treasury' | 'no_operations_wallet' | 'wallets_overlap'
   | 'no_lookup_table' | 'treasury_not_approved' | 'chain_check_failed';
 
 // ---- launchpad ------------------------------------------------------------------------------------------
@@ -172,7 +172,7 @@ export interface LaunchStatusResponse {
   lookupTable: string | null;
   allocation: { charityBps: number; creatorBps: number; operationsBps: number };
 }
-export interface PrepareRequest { wallet: string; token: TokenInput; image: string /* data:image/png;base64,... */; kind?: LaunchKind }
+export interface PrepareRequest { mint?: string; wallet: string; token: TokenInput; image: string /* data:image/png;base64,... */; kind?: LaunchKind }
 export interface PrepareResponse { launchId: string /* secret: keep in this browser only */; token: TokenInput; metadataUri: string; imageUrl: string; expiresAt: string; shareholders: Shareholder[] }
 export interface BuildRequest { launchId: string; mint: string }
 export interface FeeLine { label: string; amount: Amount; note: string }
@@ -222,6 +222,8 @@ export interface ImpactResponse {
   charityAccrued: Amount;
   /** 3. Charity share that has actually landed in the treasury. Still NOT a donation. */
   charityCollected: Amount;
+  /** Equal lifetime allocations before transfers, plus any odd lamport. */
+  charityAllocation: { marineToysForTots: Amount; makeAWishAmerica: Amount; carried: Amount };
   /** 4. Sent on-chain from the treasury to the charity. */
   donated: Amount;
   /** 5. The part of (4) backed by a receipt from the charity. */
@@ -235,6 +237,7 @@ export interface CollectionView { signature: string; mint: string; total: Amount
 export interface TransparencyResponse {
   network: Network;
   wallets: { treasury: string | null; operations: string | null };
+  beneficiaries: { name: string; shareBps: number }[];
   charity: { name: string | null; officialPartner: boolean; disclosure: string };
   allocation: Record<LaunchKind, { charityBps: number; creatorBps: number; operationsBps: number }>;
   feeSharing: { program: string; verifiedTokens: number; changedTokens: number; howToVerify: string; caveat: string };

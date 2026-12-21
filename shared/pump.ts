@@ -70,7 +70,16 @@ export const LAUNCH_TABLE_ADDRESSES: readonly string[] = [
 ];
 
 // ---- the launch transaction ---------------------------------------------------------------------------
+// Pinned single-beneficiary campaigns. The receiving accounts depend on the new mint.
+export const DONATIONS = [
+  { id: '1756826b-8b9b-5f09-a95c-98ff34592a89', config: 'F8pUHPJvb2EmrW5zuUfQKBJbtyJLUGKeHQoRHoULuFBC' },
+  { id: '9b4dae4e-d8c1-4322-a594-35a4858296b2', config: 'BN5zs4C4zce2XBL3QjqV7LTjE51822i2jX4TPQ8DjM3v' },
+] as const;
+export const donationShares = (mint: string) => DONATIONS.map(({config}) => ({
+  address: pda(PUMP_FEE_PROGRAM_ID, utf8('donation-fee-pda'), key(mint), key(config)), shareBps: 5000,
+}));
 export interface LaunchSpec {
+  direct?: boolean;
   wallet: string;
   mint: string;
   name: string;
@@ -83,10 +92,17 @@ export interface RawInstruction { program: string; accounts: string[]; data: Uin
 
 const borshString = (s: string) => { const b = utf8(s); const n = new Uint8Array(4); view(n).setUint32(0, b.length, true); return concat(n, b); };
 
-/** The only three Pump instructions a WishTree launch may contain, byte for byte. */
+/** The only Pump instructions a WishTree launch may contain, byte for byte. */
 export function expectedLaunchInstructions(s: LaunchSpec): RawInstruction[] {
   const curve = bondingCurveAddress(s.mint);
   const config = sharingConfigAddress(s.mint);
+  const deposits: RawInstruction[] = s.direct ? DONATIONS.map(({config: recipient}, i) => ({
+    program: PUMP_FEE_PROGRAM_ID,
+    accounts: [FEE_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID, s.wallet, SYSTEM_PROGRAM_ID,
+      pda(PUMP_FEE_PROGRAM_ID, utf8('fee-program-global')), donationShares(s.mint)[i].address,
+      recipient, s.mint, curve, canonicalPoolAddress(s.mint), config],
+    data: Uint8Array.of(244,139,16,88,14,255,122,26),
+  })) : [];
   const shares = new Uint8Array(4 + s.shareholders.length * 34);
   view(shares).setUint32(0, s.shareholders.length, true);
   s.shareholders.forEach((h, i) => { shares.set(key(h.address), 4 + i * 34); view(shares).setUint16(36 + i * 34, h.shareBps, true); });
@@ -98,6 +114,7 @@ export function expectedLaunchInstructions(s: LaunchSpec): RawInstruction[] {
       // trailing 11 zero bytes: no mayhem mode, no cashback, standard creator fee, no holder-reward redirect
       data: concat(DISC.createV2, borshString(s.name), borshString(s.ticker), borshString(s.metadataUri), key(s.wallet), new Uint8Array(11)),
     },
+    ...deposits,
     {
       program: PUMP_FEE_PROGRAM_ID,
       accounts: [FEE_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID, s.wallet, PUMP_GLOBAL, s.mint, config, SYSTEM_PROGRAM_ID, curve, PUMP_PROGRAM_ID, PUMP_EVENT_AUTHORITY, PUMP_FEE_PROGRAM_ID /* no pool yet */, PUMP_AMM_PROGRAM_ID, AMM_EVENT_AUTHORITY],
@@ -118,6 +135,7 @@ export function expectedLaunchInstructions(s: LaunchSpec): RawInstruction[] {
  * instructions, a different recipient or percentage, extra signers and oversized fees all fail.
  */
 export function checkLaunchTransaction(tx: VersionedTransaction, s: LaunchSpec): string | null {
+  if (s.direct && !sameShareholders(s.shareholders, donationShares(s.mint))) return 'Invalid charity destinations.';
   const bad = allocationError(s.shareholders);
   if (bad) return bad;
   const m = tx.message;
@@ -143,12 +161,12 @@ export function checkLaunchTransaction(tx: VersionedTransaction, s: LaunchSpec):
   if (limit !== 1) return 'Compute limit is missing.';
   const want = expectedLaunchInstructions(s);
   if (ixs.length - i !== want.length) return 'Transaction contains missing or extra instructions.';
-  const names = ['coin creation', 'fee-sharing setup', 'fee split'];
+  const names = ['coin creation', ...(s.direct ? ['Toys for Tots escrow', 'Make-A-Wish escrow'] : []), 'fee-sharing setup', 'fee split'];
   for (let n = 0; n < want.length; n++) {
     const got = ixs[i + n];
     if (keys[got.programIdIndex] !== want[n].program) return `Unexpected program in the ${names[n]} step.`;
     if (got.accountKeyIndexes.length !== want[n].accounts.length || got.accountKeyIndexes.some((k, j) => keys[k] !== want[n].accounts[j])) return `Unexpected accounts in the ${names[n]} step.`;
-    if (!bytesEqual(got.data, want[n].data)) return n === 2 ? 'The fee split does not match the WishTree allocation.' : `Unexpected details in the ${names[n]} step.`;
+    if (!bytesEqual(got.data, want[n].data)) return n === want.length - 1 ? 'The fee split does not match the WishTree allocation.' : `Unexpected details in the ${names[n]} step.`;
   }
   return null;
 }

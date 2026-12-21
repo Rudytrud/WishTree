@@ -1,7 +1,7 @@
 // Creator-fee collection and accounting.
 //
 // Paying out is Pump's own permissionless `distribute_creator_fees`: whoever calls it, the program itself pays
-// 90/5/5 to the locked recipients. Calling it twice pays the second time only what accrued in between, so a
+// to the locked recipients. Calling it twice pays the second time only what accrued in between, so a
 // duplicate payout is impossible. We only choose WHEN to call it.
 //
 // Accounting never trusts our own calls. It reads every finalized transaction that touched the treasury,

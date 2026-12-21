@@ -75,7 +75,7 @@ describe('hostile clients', () => {
   }, 30_000);
   it('ignores client attempts to choose recipients, percentages or state', async () => {
     const r = await api.prepare({ wallet: wallet.publicKey.toBase58(), token: TOKEN, image: pngUrl(), shareholders: [{ address: wallet.publicKey.toBase58(), shareBps: 10000 }], treasury: wallet.publicKey.toBase58(), state: 'verified' } as any);
-    expect(r.shareholders.map((s) => [s.address, s.shareBps])).toEqual([[env.treasury, 9000], [wallet.publicKey.toBase58(), 500], [env.operations, 500]]);
+    expect(r.shareholders.map((s) => [s.address, s.shareBps])).toEqual([[env.treasury, 10000]]);
   });
   it('refuses the treasury or operations wallet as creator', async () => { for (const w of [env.treasury!, env.operations!]) await expect(api.prepare({ wallet: w, token: TOKEN, image: pngUrl() })).rejects.toMatchObject({ code: 'invalid_input', fields: { wallet: expect.any(String) } }); });
   it('cannot take another launch\'s coin address or guess its id', async () => { const x = await signed(); const s = await startLaunch(api, pin, wallet.publicKey.toBase58(), TOKEN, pngUrl()); await expect(api.build(s.prepared.launchId, x.mint)).rejects.toMatchObject({ code: 'mint_taken' }); await expect(api.progress('A'.repeat(32))).rejects.toMatchObject({ code: 'not_found' }); await expect(api.recover(key())).rejects.toMatchObject({ code: 'not_found' }); });
@@ -97,7 +97,7 @@ describe('http surface', () => {
     const saved = env.adminToken; env.adminToken = null; expect((await post('admin/pause', '{"paused":true}', { authorization: 'Bearer null' })).status).toBe(401); env.adminToken = saved;
   });
   it('rate limits one visitor without affecting another', async () => { const codes = await Promise.all(Array.from({ length: 16 }, () => post('launch/build', '{}').then((r) => r.status))); expect(codes.filter((c) => c === 429).length).toBeGreaterThanOrEqual(5); expect((await post('launch/build', '{}', { 'x-real-ip': '10.3.0.1' })).status).toBe(400); });
-  it('returns honest zeros and nulls when there is no data', async () => { expect(await api.impact()).toMatchObject({ charityAccrued: { lamports: '0' }, donated: { lamports: '0' }, treasuryBalance: null, donations: [], verifiedLaunches: 0 }); expect((await api.leaderboard()).entries).toEqual([]); const tr = await api.transparency(); expect(tr.charity).toMatchObject({ name: null, officialPartner: false }); expect(tr.charity.disclosure).toMatch(/not affiliated/); });
+  it('returns honest zeros and nulls when there is no data', async () => { expect(await api.impact()).toMatchObject({ charityAccrued: { lamports: '0' }, charityAllocation: { marineToysForTots: { lamports: '0' }, makeAWishAmerica: { lamports: '0' }, carried: { lamports: '0' } }, donated: { lamports: '0' }, treasuryBalance: null, donations: [], verifiedLaunches: 0 }); expect((await api.leaderboard()).entries).toEqual([]); const tr = await api.transparency(); expect(tr.beneficiaries.map(x => x.shareBps)).toEqual([5000, 5000]); expect(tr.charity).toMatchObject({ name: null, officialPartner: false }); expect(tr.charity.disclosure).toMatch(/not affiliated/); });
   it('does not leak internal errors', async () => { chain.rpc.getSignatureStatus = async () => { throw new Error('https://rpc.example/?api-key=SECRET'); }; const x = await signed(); const r = await post('launch/submit', JSON.stringify({ launchId: x.id, transaction: x.b64 })); const b = await r.text(); expect(r.status).toBe(500); expect(b).not.toContain('SECRET'); });
 });
 
