@@ -5,7 +5,7 @@ import './styles.css';
 import {
   createApi, WishTreeError, detectWallets, connectWallet, WALLETS,
   startLaunch, buildLaunch, signAndSubmit, trackLaunch, loadInterrupted, clearInterrupted, imageToPng,
-  LIMITS, sanitizeToken, FEE_POLICY,
+  LIMITS, sanitizeToken, DONATION_NAMES, donationShares,
   type ConnectedWallet, type LaunchSession, type LaunchProgress, type BuildResponse,
   type TokenView, type TokenSort, type ImpactResponse, type Amount, type TransparencyResponse, type WalletId,
 } from '../client';
@@ -31,6 +31,8 @@ function sol(a: Amount | null | undefined, digits = 3): string {
 const solHtml = (a: Amount | null | undefined, digits = 3) => '<span class="num">' + sol(a, digits) + '</span>' + (a ? '<small>SOL</small>' : '');
 const date = (s: string | null | undefined) => (s ? new Date(s).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '—');
 const explorerAddr = (a: string) => 'https://solscan.io/account/' + encodeURIComponent(a);
+const CHARITY = ['Marine Toys for Tots', 'Make-A-Wish America'] as const;
+const CHARITY_NOTE = ['Half helps Marine Toys for Tots bring gifts to children.', 'Half helps Make-A-Wish America grant wishes for children with critical illnesses.'] as const;
 const pct = (bps: number) => (bps / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%';
 
 function statusBadge(t: TokenView): string {
@@ -191,7 +193,7 @@ async function home() {
       '<div class="hero-copy">' +
         '<div class="hero-left"><p class="eyebrow hero-kicker">Charitable launchpad on Solana</p><h1 id="hero-title">WishTree</h1></div>' +
         '<div class="hero-right">' +
-          '<p class="hero-line">Every coin launched here locks 90% of its creator fees to charity.</p>' +
+          '<p class="hero-line">100% of creator fees are automatically redirected to charity.</p>' +
           '<div class="hero-actions"><a class="btn" href="/launch" data-link>Launch a coin</a><a class="link arrow" href="/coins" data-link>View coins</a></div>' +
         '</div>' +
       '</div>' +
@@ -200,15 +202,14 @@ async function home() {
     '<section class="section" aria-labelledby="split-title"><div class="wrap">' +
       '<div class="split-head reveal"><div><p class="eyebrow" style="margin-bottom:18px">The split</p><h2 class="h2" id="split-title">Set in the same transaction that creates the coin.</h2></div>' +
       '<p class="lede">WishTree launches native Pump.fun coins. Pump’s own fee-sharing program divides each coin’s creator fees, and the split is written and locked at launch. It applies to creator fees only, never to trading volume, liquidity or supply.</p></div>' +
-      '<div class="alloc reveal"><div class="alloc-cols">' +
-        '<div class="alloc-col"><div class="alloc-pct">' + FEE_POLICY.community.charityBps / 100 + '<span style="font-size:.45em">%</span></div><p class="alloc-name">Charity</p><p class="alloc-note">Held in the charity treasury until it is sent to charity.</p></div>' +
-        '<div class="alloc-col"><div class="alloc-pct">' + FEE_POLICY.community.creatorBps / 100 + '<span style="font-size:.5em">%</span></div><p class="alloc-name">Creator</p><p class="alloc-note">The wallet that launched the coin.</p></div>' +
-        '<div class="alloc-col"><div class="alloc-pct">' + FEE_POLICY.community.operationsBps / 100 + '<span style="font-size:.5em">%</span></div><p class="alloc-name">WishTree</p><p class="alloc-note">Keeps the launchpad running.</p></div>' +
+      '<div class="alloc reveal"><div class="alloc-cols even">' +
+        CHARITY.map((name, j) => '<div class="alloc-col"><div class="alloc-pct">50<span style="font-size:.45em">%</span></div><p class="alloc-name">' + name + '</p><p class="alloc-note">' + CHARITY_NOTE[j] + '</p></div>').join('') +
       '</div></div>' +
+      '<p class="lede reveal" style="margin-top:28px">Trades generate creator fees. Those fees are automatically split equally between the two charities. For every 1 SOL in creator fees, 0.5 SOL goes to each charity.</p>' +
     '</div></section>' +
     '<section class="section" aria-labelledby="ledger-title" style="padding-top:0"><div class="wrap">' +
-      '<div class="split-head reveal"><div><p class="eyebrow" style="margin-bottom:18px">The ledger</p><h2 class="h2" id="ledger-title">From fees earned to gifts received.</h2></div>' +
-      '<p class="lede">Money moves through five stages. Only the last two are gifts: sent to charity, and confirmed by the charity’s receipt. Every figure below comes from WishTree’s public ledger.</p></div>' +
+      '<div class="split-head reveal"><div><p class="eyebrow" style="margin-bottom:18px">The ledger</p><h2 class="h2" id="ledger-title">Fees sent.</h2></div>' +
+      '<p class="lede">Every figure below is read from the blockchain.</p></div>' +
       '<div id="ledger" class="figures reveal" aria-live="polite"><p class="notice">Loading the ledger…</p></div>' +
     '</div></section>' +
     '<section class="section" aria-labelledby="coins-title" style="padding-top:0"><div class="wrap">' +
@@ -234,29 +235,29 @@ async function home() {
 }
 
 function ledgerHtml(i: ImpactResponse): string {
+  const per = (j: number) => i.byCharity?.find((c) => c.name === DONATION_NAMES[j])?.forwarded ?? null;
   const rows: [string, string, Amount | null, boolean][] = [
-    ['Creator fees earned', 'All creator fees earned by verified coins, collected or not.', i.creatorFeesAccrued, false],
-    ['Set aside for charity', 'The charity share of those creator fees.', i.charityAccrued, false],
-    ['In the charity treasury', 'The charity share that has landed in the treasury.', i.charityCollected, false],
-    ['Sent to charity', 'Sent on-chain from the treasury to the charity.', i.donated, true],
-    ['Confirmed by receipt', 'The part of what was sent that the charity has confirmed with a receipt.', i.donationsConfirmed, true],
+    ['Creator fees earned', 'All creator fees earned by WishTree coins.', i.creatorFeesAccrued, false],
+    [CHARITY[0] + ' 50%', 'Fees sent to ' + CHARITY[0] + '.', per(0), true],
+    [CHARITY[1] + ' 50%', 'Fees sent to ' + CHARITY[1] + '.', per(1), true],
+    ['Fees sent', 'Total sent to both charities.', i.donated, true],
   ];
   return rows.map(([label, sub, amt, fin], n) =>
     '<div class="figure' + (fin ? ' is-final' : '') + '"><span class="figure-n">0' + (n + 1) + '</span><span class="figure-label">' + label + '<span class="figure-sub">' + sub + '</span></span><span class="figure-val">' + solHtml(amt) + '</span></div>').join('') +
-    '<p class="asof">' + + i.verifiedLaunches + ' verified ' + (i.verifiedLaunches === 1 ? 'coin' : 'coins') + ' · Treasury balance ' + (i.treasuryBalance ? sol(i.treasuryBalance) + ' SOL' : '—') + ' · Updated ' + esc(new Date(i.updatedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</p>';
+    '<p class="asof">' + + i.verifiedLaunches + ' verified ' + (i.verifiedLaunches === 1 ? 'coin' : 'coins') + ' · Updated ' + esc(new Date(i.updatedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</p>';
 }
 
 function emptyCoins(): string {
-  return '<div class="empty"><p>No coins have been launched yet.</p><p class="muted">When the first coin launches through WishTree, it will be listed here with its fee split and the amount set aside for charity.</p></div>';
+  return '<div class="empty"><p>No coins have been launched yet.</p><p class="muted">When the first coin launches through WishTree, it will be listed here with its fee split and the fees sent to charity.</p></div>';
 }
 
 function coinList(tokens: TokenView[]): string {
-  return '<div class="coin-head" aria-hidden="true"><span></span><span>Coin</span><span>In the charity treasury</span><span>Market cap</span><span>Fee split</span></div>' +
+  return '<div class="coin-head" aria-hidden="true"><span></span><span>Coin</span><span>For charity</span><span>Market cap</span><span>Fee split</span></div>' +
     '<ul class="coins">' + tokens.map((t) =>
       '<li><a class="coin-row" href="/coin/' + encodeURIComponent(t.mint) + '" data-link>' +
         '<img class="coin-img" src="' + esc(t.imageUrl) + '" alt="" loading="lazy" width="64" height="64" />' +
         '<span><span class="coin-name">' + esc(t.name) + '</span><span class="coin-ticker" style="display:block">$' + esc(t.ticker) + '</span></span>' +
-        '<span class="coin-cell"><span class="k">In the charity treasury</span><span class="num">' + sol(t.charity.collected) + '</span>' + (t.charity.collected ? ' SOL' : '') + '</span>' +
+        '<span class="coin-cell"><span class="k">For charity</span><span class="num">' + sol(t.charity.collected) + '</span>' + (t.charity.collected ? ' SOL' : '') + '</span>' +
         '<span class="coin-cell"><span class="k">Market cap</span>' + (t.market.marketCapUsd == null ? '—' : '$' + Math.round(t.market.marketCapUsd).toLocaleString('en-US')) + '</span>' +
         '<span class="coin-cell coin-status">' + statusBadge(t) + '</span>' +
       '</a></li>').join('') + '</ul>';
@@ -269,7 +270,7 @@ async function coins(url: URL) {
     '<div class="page"><div class="page-head"><p class="eyebrow">Coins</p><h1 class="page-title">Launched through<br>WishTree.</h1></div>' +
     '<div class="page-body">' +
       '<div class="toolbar"><div class="tabs" role="group" aria-label="Sort coins">' +
-        ([['newest', 'Newest'], ['charity', 'Charity treasury'], ['market_cap', 'Market cap'], ['volume', '24h volume']] as [TokenSort, string][]).map(([k, l]) => '<button class="tab" type="button" data-sort="' + k + '" aria-pressed="' + (k === sort) + '">' + (k === 'volume' ? '<span class="tab-long">24h volume</span><span class="tab-short">Volume</span>' : l) + '</button>').join('') +
+        ([['newest', 'Newest'], ['charity', 'For charity'], ['market_cap', 'Market cap'], ['volume', '24h volume']] as [TokenSort, string][]).map(([k, l]) => '<button class="tab" type="button" data-sort="' + k + '" aria-pressed="' + (k === sort) + '">' + (k === 'volume' ? '<span class="tab-long">24h volume</span><span class="tab-short">Volume</span>' : l) + '</button>').join('') +
       '</div><form class="search" role="search" id="search-form"><label for="q" class="eyebrow" style="white-space:nowrap">Search</label><input id="q" name="q" type="search" value="' + esc(q) + '" placeholder="Name or ticker" autocomplete="off" /></form></div>' +
       '<div id="coin-results" aria-live="polite"><p class="notice">Loading coins…</p></div>' +
       '<div id="coin-more" style="margin-top:28px"></div>' +
@@ -321,34 +322,35 @@ async function coinDetail(mint: string) {
       '<h1>' + esc(t.name) + '</h1>' +
       '<p class="lede" style="margin-top:22px">' + esc(t.description) + '</p>' +
       '<div style="margin:26px 0 34px; display:flex; gap:22px; align-items:center; flex-wrap:wrap">' + statusBadge(t) + '<a class="link arrow" href="' + esc(t.pumpUrl) + '" target="_blank" rel="noopener noreferrer">View on Pump.fun</a></div>' +
-      (!verified ? '<p class="banner" style="margin-bottom:28px"><strong>Fee split changed.</strong> This coin no longer sends 90% of its creator fees to charity.' + (t.feeSharing.reason ? ' ' + esc(t.feeSharing.reason) : '') + '</p>' : '') +
+      (!verified ? '<p class="banner" style="margin-bottom:28px"><strong>Fee split changed.</strong> This coin no longer sends 100% of its creator fees to charity.' + (t.feeSharing.reason ? ' ' + esc(t.feeSharing.reason) : '') + '</p>' : '') +
       '<dl class="kv"><dt>Set aside for charity</dt><dd>' + sol(t.charity.accrued) + (t.charity.accrued ? ' SOL' : '') + '</dd></dl>' +
-      '<dl class="kv"><dt>In the charity treasury</dt><dd>' + sol(t.charity.collected) + (t.charity.collected ? ' SOL' : '') + '</dd></dl>' +
+      '<dl class="kv"><dt>For charity</dt><dd>' + sol(t.charity.collected) + (t.charity.collected ? ' SOL' : '') + '</dd></dl>' +
       '<dl class="kv"><dt>Waiting to be collected</dt><dd>' + sol(t.charity.pending) + (t.charity.pending ? ' SOL' : '') + '</dd></dl>' +
       '<dl class="kv"><dt>Market cap</dt><dd>' + (t.market.marketCapUsd == null ? '—' : '$' + Math.round(t.market.marketCapUsd).toLocaleString('en-US')) + '</dd></dl>' +
       '<dl class="kv"><dt>24h volume</dt><dd>' + (t.market.volume24hUsd == null ? '—' : '$' + Math.round(t.market.volume24hUsd).toLocaleString('en-US')) + '</dd></dl>' +
       '<dl class="kv"><dt>Creator</dt><dd class="mono"><a class="link" href="' + explorerAddr(t.creatorWallet) + '" target="_blank" rel="noopener noreferrer">' + esc(t.creatorWallet) + '</a></dd></dl>' +
       '<dl class="kv"><dt>Coin address</dt><dd class="mono"><a class="link" href="' + explorerAddr(t.mint) + '" target="_blank" rel="noopener noreferrer">' + esc(t.mint) + '</a></dd></dl>' +
       '<dl class="kv"><dt>Fee configuration</dt><dd class="mono"><a class="link" href="' + explorerAddr(t.feeSharing.configAddress) + '" target="_blank" rel="noopener noreferrer">' + esc(t.feeSharing.configAddress) + '</a>' + (t.feeSharing.authorityRevoked ? ' · admin revoked' : ' · admin not revoked') + '</dd></dl>' +
-      '<dl class="kv"><dt>Fee recipients</dt><dd>' + (t.feeSharing.shareholders ?? []).map((s) => pct(s.shareBps) + ' <span class="mono">' + esc(short(s.address, 4)) + '</span>').join('<br>') + '</dd></dl>' +
+      '<dl class="kv"><dt>Fee recipients</dt><dd>' + (t.feeSharing.shareholders ?? []).map((s) => pct(s.shareBps) + ' ' + recipientName(s.address, t.mint) + ' <span class="mono">' + esc(short(s.address, 4)) + '</span>').join('<br>') + '</dd></dl>' +
       '<dl class="kv"><dt>Launched</dt><dd>' + date(t.createdAt) + '</dd></dl>' +
       '<p class="asof">Fee split checked ' + esc(new Date(t.feeSharing.checkedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '.</p>' +
     '</div></div></div></div>';
 }
 
 // ---------- launch ---------------------------------------------------------------------------------------------------
-const pinned = {
-  treasury: (import.meta.env.VITE_TREASURY ?? '').trim(),
-  operations: (import.meta.env.VITE_OPERATIONS ?? '').trim(),
-  lookupTable: (import.meta.env.VITE_LOOKUP_TABLE ?? '').trim(),
-};
-const pinnedReady = Boolean(pinned.treasury && pinned.operations && pinned.lookupTable);
+// The two charity recipients are built into the client library; only the lookup table comes from the build.
+const pinned = { direct: true as const, lookupTable: (import.meta.env.VITE_LOOKUP_TABLE ?? '').trim() };
+const pinnedReady = Boolean(pinned.lookupTable);
+function recipientName(address: string, mint: string): string {
+  const j = donationShares(mint).findIndex((s) => s.address === address);
+  return j >= 0 ? CHARITY[j] : 'Recipient';
+}
 let wallet: ConnectedWallet | null = null;
 
 async function launch() {
   main.innerHTML =
     '<div class="page"><div class="page-head"><p class="eyebrow">Launch</p><h1 class="page-title">Launch a coin.</h1>' +
-    '<p class="lede">Create a native Pump.fun coin whose creator fees are split and locked at launch: ' + FEE_POLICY.community.charityBps / 100 + '% charity, ' + FEE_POLICY.community.creatorBps / 100 + '% creator, ' + FEE_POLICY.community.operationsBps / 100 + '% WishTree.</p></div>' +
+    '<p class="lede">Create a native Pump.fun coin. 100% of its creator fees are automatically redirected to charity: 50% to ' + CHARITY[0] + ' and 50% to ' + CHARITY[1] + ', locked at launch.</p></div>' +
     '<div class="page-body" id="launch-root"><p class="notice">Checking whether launches are open…</p></div></div>';
   const root = document.getElementById('launch-root')!;
 
@@ -381,7 +383,7 @@ function renderForm(root: HTMLElement, canLaunch: boolean, closedMsg: string) {
       '<p class="alert" id="form-error" role="alert"></p>' +
     '</form>' +
     '<aside class="aside"><h2>Before you sign</h2>' +
-      '<ol class="steps"><li>Connect a Solana wallet. WishTree never asks for a seed phrase or private key.</li><li>WishTree prepares the launch and checks the transaction in your browser against the fee wallets built into this site.</li><li>You review every fee and the ' + FEE_POLICY.community.charityBps / 100 + '/' + FEE_POLICY.community.creatorBps / 100 + '/' + FEE_POLICY.community.operationsBps / 100 + ' recipients before approving anything in your wallet.</li><li>The coin is live only once its locked fee split has been verified on-chain.</li></ol>' +
+      '<ol class="steps"><li>Connect a Solana wallet. WishTree never asks for a seed phrase or private key.</li><li>WishTree prepares the launch and checks the transaction in your browser against the two charities built into this site.</li><li>You review every fee and both 50% charity recipients before approving anything in your wallet.</li><li>The coin is live only once its locked fee split has been verified on-chain.</li></ol>' +
       '<div id="wallet-box"></div>' +
     '</aside></div>';
 
@@ -454,10 +456,7 @@ function showFieldErrors(errors: Record<string, string>) {
 }
 
 function shareLabel(address: string, session: LaunchSession): string {
-  if (address === pinned.treasury) return 'Charity treasury';
-  if (address === pinned.operations) return 'WishTree operations';
-  if (address === session.wallet) return 'Creator (your wallet)';
-  return 'Recipient';
+  return recipientName(address, session.mint.publicKey.toBase58());
 }
 
 function renderReview(root: HTMLElement, session: LaunchSession, built: BuildResponse, tx: Parameters<typeof signAndSubmit>[3], image: string) {
@@ -472,7 +471,7 @@ function renderReview(root: HTMLElement, session: LaunchSession, built: BuildRes
       '<h3 class="eyebrow" style="margin:40px 0 6px">Creator fee recipients, locked at launch</h3><div class="shares">' +
         built.shareholders.map((s) => '<div class="share"><b>' + pct(s.shareBps) + '</b><span>' + shareLabel(s.address, session) + '<span class="review-note mono">' + esc(s.address) + '</span></span></div>').join('') +
       '</div>' +
-      '<p class="small muted" style="margin-top:22px">Your browser has checked this transaction against the fee wallets built into this site. Your wallet will ask you to approve it.</p>' +
+      '<p class="small muted" style="margin-top:22px">Your browser has checked this transaction against the two charities built into this site. Your wallet will ask you to approve it.</p>' +
       '<div style="display:flex; gap:20px; align-items:center; flex-wrap:wrap; margin-top:30px"><button class="btn" type="button" id="sign">Approve in wallet</button><button class="btn btn-ghost" type="button" id="cancel">Back</button></div>' +
       '<p class="alert" id="sign-error" role="alert" style="margin-top:16px"></p>' +
     '</div><aside class="aside"><h2>Checked in your browser</h2><p class="muted small">Before your wallet opens, WishTree confirms the transaction creates this coin and writes exactly these fee recipients. If anything differs, nothing is signed.</p></aside></div>';
@@ -558,18 +557,17 @@ async function transparency() {
   try { [t, impact, board] = await Promise.all([api.transparency(), api.impact().catch(() => null), api.leaderboard(10).catch(() => null)]); }
   catch { tp.innerHTML = '<p class="notice">Transparency data cannot be loaded right now.</p>'; return; }
   const addr = (a: string | null) => (a ? '<a class="link mono" href="' + explorerAddr(a) + '" target="_blank" rel="noopener noreferrer">' + esc(a) + '</a>' : '—');
-  const alloc = (k: 'community' | 'official') => { const a = t.allocation[k]; return pct(a.charityBps) + ' charity · ' + (a.creatorBps ? pct(a.creatorBps) + ' creator · ' : '') + pct(a.operationsBps) + ' WishTree'; };
+  const alloc = () => '50% ' + CHARITY[0] + ' · 50% ' + CHARITY[1];
   tp.innerHTML =
     '<div class="cols-2">' +
       '<div class="block"><h2 class="h3">Charity</h2>' +
         (t.charity.name ? '<p class="lede">' + esc(t.charity.name) + (t.charity.officialPartner ? ' · Official partner' : '') + '</p>' : '') +
         '<p class="lede">' + esc(t.charity.disclosure) + '</p></div>' +
-      '<div class="block"><h2 class="h3">Wallets</h2>' +
-        '<dl class="kv"><dt>Charity treasury</dt><dd>' + addr(t.wallets.treasury) + '</dd></dl>' +
-        '<dl class="kv"><dt>WishTree operations</dt><dd>' + addr(t.wallets.operations) + '</dd></dl>' +
+      '<div class="block"><h2 class="h3">Where fees go</h2>' +
+        '<p class="lede">100% of creator fees are automatically redirected to charity.</p>' +
+        '<dl class="kv"><dt>Coins launched here</dt><dd>' + alloc() + '</dd></dl>' +
+        '<dl class="kv"><dt>$WISH</dt><dd>' + alloc() + '</dd></dl>' +
         '<dl class="kv"><dt>Network</dt><dd>' + esc(t.network) + '</dd></dl>' +
-        '<dl class="kv"><dt>Coins launched here</dt><dd>' + alloc('community') + '</dd></dl>' +
-        '<dl class="kv"><dt>$WISH</dt><dd>' + alloc('official') + '</dd></dl>' +
       '</div>' +
     '</div>' +
     (impact ? '<section style="margin-top:clamp(64px,9vw,120px)"><h2 class="h3" style="margin-bottom:28px">The ledger</h2><div class="figures">' + ledgerHtml(impact) + '</div></section>' : '') +
@@ -577,10 +575,10 @@ async function transparency() {
       '<dl class="kv"><dt>Pump fee program</dt><dd class="mono">' + esc(t.feeSharing.program) + '</dd></dl>' +
       '<dl class="kv"><dt>Verified coins</dt><dd>' + t.feeSharing.verifiedTokens + '</dd></dl>' +
       '<dl class="kv"><dt>Coins whose split changed</dt><dd>' + t.feeSharing.changedTokens + '</dd></dl></div>' +
-      '<div class="block"><h2 class="h3">Leading coins</h2><p class="small muted">Ranked by the amount in the charity treasury.</p>' +
-      (board && board.entries.length ? '<ol style="list-style:none; padding:0; margin:0">' + board.entries.map((e) => '<li class="review-row"><span><span class="muted" style="margin-right:14px">' + e.rank + '</span><a class="link" href="/coin/' + encodeURIComponent(e.mint) + '" data-link>' + esc(e.name) + '</a> <span class="muted">$' + esc(e.ticker) + '</span></span><span class="amt num">' + sol(e.charityCollected) + ' SOL</span></li>').join('') + '</ol>' : '<p class="notice">' + (t.feeSharing.verifiedTokens > 0 ? 'No coin has charity funds in the treasury yet.' : 'No coins have been launched yet.') + '</p>') +
+      '<div class="block"><h2 class="h3">Leading coins</h2><p class="small muted">Ranked by fees for charity.</p>' +
+      (board && board.entries.length ? '<ol style="list-style:none; padding:0; margin:0">' + board.entries.map((e) => '<li class="review-row"><span><span class="muted" style="margin-right:14px">' + e.rank + '</span><a class="link" href="/coin/' + encodeURIComponent(e.mint) + '" data-link>' + esc(e.name) + '</a> <span class="muted">$' + esc(e.ticker) + '</span></span><span class="amt num">' + sol(e.charityCollected) + ' SOL</span></li>').join('') + '</ol>' : '<p class="notice">' + (t.feeSharing.verifiedTokens > 0 ? 'No coin has sent fees to charity yet.' : 'No coins have been launched yet.') + '</p>') +
       '</div></section>' +
-    '<section style="margin-top:clamp(64px,9vw,120px)"><h2 class="h3" style="margin-bottom:24px">Sent to charity</h2>' +
+    (t.donations.length || t.collections.length ? '<section style="margin-top:clamp(64px,9vw,120px)"><h2 class="h3" style="margin-bottom:24px">Sent to charity</h2>' +
       (t.donations.length ? '<div class="scroll-x"><table class="table"><thead><tr><th>Date</th><th>Charity</th><th>Status</th><th class="r">Amount</th><th class="r">Transaction</th></tr></thead><tbody>' +
         t.donations.map((d) => '<tr><td>' + date(d.sentAt) + '</td><td>' + esc(d.charity) + '</td><td>' + (d.status === 'receipt_confirmed' ? 'Confirmed by receipt' + (d.receipt?.url ? ' · <a class="link" href="' + esc(d.receipt.url) + '" target="_blank" rel="noopener noreferrer">receipt</a>' : '') : 'Sent') + '</td><td class="r num">' + sol(d.amount) + ' SOL</td><td class="r"><a class="link" href="' + esc(d.explorerUrl) + '" target="_blank" rel="noopener noreferrer">View</a></td></tr>').join('') +
         '</tbody></table></div>' : '<p class="notice">Nothing has been sent to charity yet.</p>') + '</section>' +
@@ -589,7 +587,7 @@ async function transparency() {
         t.collections.map((c) => '<tr><td>' + date(c.at) + '</td><td class="r num">' + sol(c.total) + '</td><td class="r num">' + sol(c.charity) + '</td><td class="r num">' + sol(c.creator) + '</td><td class="r num">' + sol(c.operations) + '</td><td class="r"><a class="link" href="' + esc(c.explorerUrl) + '" target="_blank" rel="noopener noreferrer">View</a></td></tr>').join('') +
         '</tbody></table></div>' : '<p class="notice">No fees have been collected yet.</p>') +
       '<dl class="kv" style="margin-top:24px"><dt>Other treasury outflows</dt><dd>' + sol(t.otherOutflows) + (t.otherOutflows ? ' SOL' : '') + '</dd></dl>' +
-    '</section>';
+    '</section>' : '');
 }
 
 function notFound() {

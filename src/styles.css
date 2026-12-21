@@ -128,6 +128,9 @@ h1, h2, h3, p { margin: 0; }
 .alloc { display: grid; gap: 0; }
 .alloc-bar { display: flex; height: 1px; background: var(--line); position: relative; margin-bottom: 0; }
 .alloc-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 0.34fr) minmax(150px, 0.34fr); }
+.alloc-cols.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.alloc-cols.even .alloc-col + .alloc-col .alloc-pct { font-size: clamp(64px, 9vw, 140px); }
+.alloc-cols.even .alloc-col + .alloc-col { border-top-color: var(--ink); }
 .alloc-col { padding: 28px 24px 0 0; border-top: 1px solid var(--ink); position: relative; }
 .alloc-col + .alloc-col { padding-left: 20px; border-top-color: var(--line-2); }
 .alloc-pct { font-family: var(--serif); font-size: clamp(64px, 9vw, 140px); line-height: 0.9; letter-spacing: -0.02em; }
