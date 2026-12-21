@@ -65,7 +65,8 @@ beforeAll(async () => {
   await page.addInitScript((address: string) => {
     const pk = { toString: () => address, toBase58: () => address };
     (window as any).phantom = { solana: { isPhantom: true, publicKey: pk, on() {}, off() {}, connect: async () => ({ publicKey: pk }), disconnect: async () => undefined,
-      signTransaction: async (tx: any) => { const b = btoa(String.fromCharCode(...tx.serialize())); const out = await (window as any).__sign(b); return tx.constructor.deserialize(Uint8Array.from(atob(out), (ch) => ch.charCodeAt(0))); } } };
+      signTransaction: async (tx: any) => { const b = btoa(String.fromCharCode(...tx.serialize())); const out = await (window as any).__sign(b); return tx.constructor.deserialize(Uint8Array.from(atob(out), (ch) => ch.charCodeAt(0))); },
+      signAllTransactions: async (txs: any[]) => Promise.all(txs.map(async (tx) => { const b = btoa(String.fromCharCode(...tx.serialize())); const out = await (window as any).__sign(b); return tx.constructor.deserialize(Uint8Array.from(atob(out), (ch) => ch.charCodeAt(0))); })) } };
   }, alice.publicKey.toBase58());
 }, 180_000);
 afterAll(async () => { await browser?.close(); front?.close(); api?.close(); donate?.close(); c?.stop(); await db?.stop(); });
@@ -160,4 +161,31 @@ describe.sequential('the WishTree website launches through the launchpad', () =>
     expect(await p.evaluate(() => localStorage.getItem('wishtree.launch'))).toBeNull();
     await ctx.close();
   }, 120_000);
+
+  it('launches with a dev buy: one approval, buy sent the moment the coin lands', async () => {
+    const before = await c.conn.getBalance(alice.publicKey);
+    await page.goto(site); await page.waitForFunction(() => (window as any).WishTreeLaunchpad?.ready === true);
+    await page.click('.actions .btn:last-child'); await page.click('#content [data-w=phantom]');
+    await page.waitForFunction(() => !(document.querySelector('#modal') as HTMLDialogElement).open);
+    await page.click('.actions .btn.primary');
+    await page.fill('#editor [name=name]', 'Dev Buy Coin'); await page.fill('#editor [name=ticker]', 'DEVBUY'); await page.fill('#editor [name=description]', 'With a dev buy');
+    await page.fill('#editor [name=devbuy]', '0.5');
+    await page.setInputFiles('#artwork', { name: 'c.png', mimeType: 'image/png', buffer: png(128, 128) });
+    await page.click('#editor button.primary');
+    await page.waitForSelector('#sign', { timeout: 60_000 });
+    const review = await page.textContent('#content');
+    expect(review).toContain('Dev buy'); expect(review).toContain('You spend0.5 SOL');
+    await page.click('#sign');
+    await page.waitForSelector('text=Your coin is live', { timeout: 120_000 });
+    expect(await page.textContent('#content')).toContain('Dev buySent');
+    const mint = (await page.locator('#content .row b span').first().textContent())!.trim();
+    const ataAddr = (await import('@solana/spl-token')).getAssociatedTokenAddressSync(new PublicKey(mint), alice.publicKey, false, (await import('@solana/spl-token')).TOKEN_2022_PROGRAM_ID);
+    let bal = 0n; for (let i = 0; i < 30 && !bal; i++) { bal = BigInt((await c.conn.getTokenAccountBalance(ataAddr).catch(() => null))?.value.amount ?? '0'); if (!bal) await new Promise((r) => setTimeout(r, 500)); }
+    expect(bal).toBeGreaterThan(0n);
+    const spent = before - (await c.conn.getBalance(alice.publicKey));
+    console.log(`dev buy: ${Number(bal) / 1e6} tokens, wallet spent ${spent / 1e9} SOL in total`);
+    expect(spent).toBeGreaterThan(500_000_000); expect(spent).toBeLessThan(525_000_000);
+    const cfg = decodeSharingConfig((await c.conn.getAccountInfo(new PublicKey(sharingConfigAddress(mint))))!.data)!;
+    expect(cfg.shareholders).toEqual(donationShares(mint));
+  }, 180_000);
 });

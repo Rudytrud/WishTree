@@ -162,8 +162,8 @@ try{draft=JSON.parse(localStorage.getItem('wishtree-draft-v2'))||{}}catch{}
 function createCoin(note){
  const L=lp(),open=canLaunch(),left=open&&!note&&L.interrupted()
  if(left)return resume(left)
- show('Create coin',(typeof note==='string'?'<p><b>'+esc(note)+'</b></p>':'')+'<p>'+(open?'100% of creator fees are automatically redirected to charity: 50% Marine Toys for Tots and 50% Make-A-Wish America, locked at launch. '+launchMessage():'Prepare a draft. '+launchMessage())+'</p><form id=editor><label>Coin name<input required name=name pattern=".*\\S.*" minlength=2 maxlength=32></label><label>Ticker<input required name=ticker pattern="[a-zA-Z0-9]{2,10}" maxlength=10></label><label>Description<textarea required name=description maxlength=280></textarea></label><label>'+(open?'Coin image':'Artwork for preview')+'<input type=file id=artwork accept="image/png,image/jpeg,image/webp,image/gif"'+(open&&!artFile?' required':'')+'>'+(artFile?'<small>Keeping your chosen image unless you pick another.</small>':'')+'</label><button class="btn primary">Review coin</button></form><p id=formerr class=meta></p>')
- for(let k of ['name','ticker','description'])editor.elements[k].value=draft[k]||''
+ show('Create coin',(typeof note==='string'?'<p><b>'+esc(note)+'</b></p>':'')+'<p>'+(open?'100% of creator fees are automatically redirected to charity: 50% Marine Toys for Tots and 50% Make-A-Wish America, locked at launch. '+launchMessage():'Prepare a draft. '+launchMessage())+'</p><form id=editor><label>Coin name<input required name=name pattern=".*\\S.*" minlength=2 maxlength=32></label><label>Ticker<input required name=ticker pattern="[a-zA-Z0-9]{2,10}" maxlength=10></label><label>Description<textarea required name=description maxlength=280></textarea></label>'+(open?'<label>Dev buy (optional)<input name=devbuy type=number inputmode=decimal min=0 max=5 step=0.001 placeholder="0 SOL — up to 5 SOL"><small>Buy your own coin right after it launches. Leave empty to skip.</small></label>':'')+'<label>'+(open?'Coin image':'Artwork for preview')+'<input type=file id=artwork accept="image/png,image/jpeg,image/webp,image/gif"'+(open&&!artFile?' required':'')+'>'+(artFile?'<small>Keeping your chosen image unless you pick another.</small>':'')+'</label><button class="btn primary">Review coin</button></form><p id=formerr class=meta></p>')
+ for(let k of ['name','ticker','description','devbuy'])if(editor.elements[k])editor.elements[k].value=draft[k]||''
  editor.onsubmit=e=>{
   e.preventDefault()
   let data=new FormData(editor)
@@ -176,28 +176,40 @@ function createCoin(note){
   const bad=Object.values(errors)
   if(bad.length)return formerr.textContent=bad.join(' ')
   if(!artFile)return formerr.textContent='Choose a coin image.'
-  const go=()=>prepareLaunch(token)
+  const dv=String(draft.devbuy||'').trim(),dm=/^([0-9]*)(?:[.]([0-9]{1,9}))?$/.exec(dv)
+  if(dv&&(!dm||!dv.replace('.','')))return formerr.textContent='Enter the dev buy in SOL, for example 0.5.'
+  const devBuy=dv?BigInt((dm[1]||'0')+(dm[2]||'').padEnd(9,'0')):0n
+  if(devBuy&&(devBuy<1000000n||devBuy>5000000000n))return formerr.textContent='The dev buy must be between 0.001 and 5 SOL, or empty.'
+  const go=()=>prepareLaunch(token,devBuy)
   L.connected()?go():wallet(go)
  }
 }
 function reviewDraft(){show('Review coin','<p id=summary></p><img id=pic hidden alt="Coin artwork"><p id=desc></p>'+line('Marine Toys for Tots','50%')+line('Make-A-Wish America','50%')+'<p>Only text is saved on this device.</p><div class=row><button onclick="createCoin()">Edit</button><button class="btn primary" id=save>Save draft</button><button id=download>Download JSON</button></div><p id=msg></p>');summary.textContent=draft.name+' · $'+draft.ticker;desc.textContent=draft.description;if(art){pic.src=art;pic.hidden=false}save.onclick=()=>{try{localStorage.setItem('wishtree-draft-v2',JSON.stringify(draft));msg.textContent='Draft saved.'}catch{msg.textContent='Storage unavailable. Download your draft instead.'}};download.onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(draft)],{type:'application/json'}));a.download='WishTree-draft.json';a.click()}}
 const solText=a=>a?amountSol(a.sol):'—'
-async function prepareLaunch(token){
+async function prepareLaunch(token,devBuy){
  const L=lp()
  show('Review coin','<p>Preparing your launch and checking it in this browser…</p>')
  try{
   const image=await L.imageToPng(artFile)
-  const r=await L.prepare(token,image)
+  const r=await L.prepare(token,image,devBuy||undefined)
+  r.devBuyLamports=devBuy
   reviewLaunch(r)
  }catch(e){lp().forget();show('Review coin','<p><b>'+esc(e?.message||'Something went wrong.')+'</b></p><p>Nothing was signed or charged.</p><div class=row><button class="btn primary" onclick="createCoin()">Back to your coin</button></div>')}
 }
 function reviewLaunch(r){
  const {session,built,tx,recipients}=r
- show('Review coin','<p id=summary></p><img id=pic hidden alt="Coin artwork"><p id=desc></p><h3>Network fees</h3>'+built.fees.map(f=>line(esc(f.label),solText(f.amount))).join('')+line('Total',solText(built.total))+'<h3 style="margin-top:22px">Creator fees, locked at launch</h3>'+recipients.map(x=>line(esc(x.name),(x.shareBps/100)+'%')).join('')+'<p class=meta>Checked in this browser: the transaction creates this coin and sends its creator fees only to these two charities. If anything differed, nothing would be signed.</p><div class=row><button onclick="createCoin()">Edit</button><button class="btn primary" id=sign>Approve in wallet</button></div><p id=msg></p>')
+ show('Review coin','<p id=summary></p><img id=pic hidden alt="Coin artwork"><p id=desc></p><h3>Network fees</h3>'+built.fees.map(f=>line(esc(f.label),solText(f.amount))).join('')+line('Total',solText(built.total))+(built.devBuy?'<h3 style="margin-top:22px">Dev buy</h3>'+line('You spend',solText(built.devBuy.amount))+line('You receive at least',(Number(built.devBuy.minTokens)/1e6).toLocaleString('en-US',{maximumFractionDigits:0})+' tokens')+'<p class=meta>Sent right after your coin lands. If the price moves more than 15% first, the buy does not go through and the SOL stays in your wallet.</p>':'')+'<h3 style="margin-top:22px">Creator fees, locked at launch</h3>'+recipients.map(x=>line(esc(x.name),(x.shareBps/100)+'%')).join('')+'<p class=meta>Checked in this browser: the transaction creates this coin and sends its creator fees only to these two charities. If anything differed, nothing would be signed.</p><div class=row><button onclick="createCoin()">Edit</button><button class="btn primary" id=sign>Approve in wallet</button></div><p id=msg></p>')
  summary.textContent=session.prepared.token.name+' · $'+session.prepared.token.ticker;desc.textContent=session.prepared.token.description;pic.src=art||session.prepared.imageUrl;pic.hidden=false
  sign.onclick=async()=>{
   sign.disabled=true;msg.textContent='Approve the transaction in your wallet…'
   try{
+   if(r.buyTx){
+    msg.textContent='Approve both transactions in your wallet…'
+    const out=await lp().signWithDevBuy(session,tx,r.buyTx,x=>msg.textContent=x.message)
+    let p=out.launch
+    if(p.nextAction==='wait')p=await lp().track(session.prepared.launchId,x=>msg.textContent=x.message)
+    return finished(p,out.devBuy)
+   }
    let p=await lp().sign(session,tx)
    msg.textContent=p.message
    if(p.nextAction==='wait')p=await lp().track(session.prepared.launchId,x=>msg.textContent=x.message)
@@ -205,7 +217,7 @@ function reviewLaunch(r){
   }catch(e){
    sign.disabled=false
    msg.textContent=e?.message||'Nothing was signed or sent.'
-   if(e?.code==='launch_expired'||e?.code==='network_rejected'){try{const again=await lp().rebuild(session);r.built=again.built;r.tx=again.tx;msg.textContent+=' The transaction was refreshed; you can approve again.'}catch{}}
+   if(e?.code==='launch_expired'||e?.code==='network_rejected'){try{const again=await lp().rebuild(session,r.devBuyLamports||undefined);r.built=again.built;r.tx=again.tx;r.buyTx=again.buyTx;msg.textContent+=' The transaction was refreshed; you can approve again.'}catch{}}
   }
  }
 }
@@ -214,13 +226,13 @@ async function resume(left){
  try{const p=await lp().track(left.launchId,x=>msg.textContent=x.message);finished(p)}
  catch(e){msg.innerHTML=esc(e?.message||'Status unavailable.')+'<br><button class=btn id=fresh style="margin-top:14px">Start a new coin</button>';fresh.onclick=()=>{lp().forget();createCoin()}}
 }
-function finished(p){
+function finished(p,devBuy){
  // An unsigned launch cannot be resumed after a reload (its coin key lived only in that page), so start fresh.
  if(p.state!=='verified'&&p.nextAction==='build_and_sign'&&!p.mintLocked){lp().forget();return createCoin('Your last launch was never signed, so nothing was charged. Start again below.')}
  if(p.state==='verified'){
   lp().forget()
   const url='https://explorer.solana.com/address/'+p.mint+(launchStatus?.network==='devnet'?'?cluster=devnet':'')
-  show('Your coin is live','<p>'+esc(p.message)+'</p>'+line('Coin address','<span style="overflow-wrap:anywhere;font-weight:400">'+esc(p.mint)+'</span>')+line('Marine Toys for Tots','50%')+line('Make-A-Wish America','50%')+'<p><a target=_blank rel="noopener noreferrer" href="'+url+'">View on Solana Explorer</a>'+(launchStatus?.network==='mainnet-beta'&&p.pumpUrl?' · <a target=_blank rel="noopener noreferrer" href="'+esc(p.pumpUrl)+'">View on Pump.fun</a>':'')+'</p>')
+  show('Your coin is live','<p>'+esc(p.message)+'</p>'+line('Coin address','<span style="overflow-wrap:anywhere;font-weight:400">'+esc(p.mint)+'</span>')+line('Marine Toys for Tots','50%')+line('Make-A-Wish America','50%')+(devBuy?line('Dev buy',devBuy.signature?'<a target=_blank rel="noopener noreferrer" href="https://solscan.io/tx/'+esc(devBuy.signature)+(launchStatus?.network==='devnet'?'?cluster=devnet':'')+'">Sent</a>':'<span style="font-weight:400">'+esc(devBuy.error||'Not sent')+'</span>'):'')+'<p><a target=_blank rel="noopener noreferrer" href="'+url+'">View on Solana Explorer</a>'+(launchStatus?.network==='mainnet-beta'&&p.pumpUrl?' · <a target=_blank rel="noopener noreferrer" href="'+esc(p.pumpUrl)+'">View on Pump.fun</a>':'')+'</p>')
   loadLaunchpad()
  }else{
   show('Launch status','<p>'+esc(p.message)+'</p>'+(p.nextAction==='start_over'?'<button class=btn onclick="lp().forget();createCoin()">Start again</button>':''))

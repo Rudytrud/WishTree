@@ -10,6 +10,7 @@ import { ApiError } from './errors.js';
 import { buildPublicPayout, collectDue, recheckFeeSharing, scanTreasury, settleCollections } from './fees.js';
 import { donateDue } from './donate.js';
 import { charityTransfers } from './transfers.js';
+import { sendDevBuy } from './launch.js';
 import { advance, build, findLaunch, prepare, progressOf, recover, submit, type Deps } from './launch.js';
 import { refreshMarkets } from './market.js';
 import { readiness, statusBody } from './readiness.js';
@@ -42,7 +43,8 @@ export const ROUTES: Route[] = [
   // ---- launchpad
   { method: 'GET', path: /^launch\/status$/, bucket: B.read, async run(c) { const { reasons } = await readiness(c.env, c.env.dbSecret ? c.deps.db : null, c.env.rpcUrl ? c.deps.rpc : null); return { body: statusBody(c.env, reasons), cache: 'public, s-maxage=10' }; } },
   { method: 'POST', path: /^launch\/prepare$/, bucket: B.launch, maxBody: 1_500_000, needs: 'chain', async run(c) { await requireOpen(c); return { body: await prepare(c.deps, c.body, c.admin) }; } },
-  { method: 'POST', path: /^launch\/build$/, bucket: B.launch, needs: 'chain', async run(c) { await requireOpen(c); return { body: await build(c.deps, c.body.launchId, c.body.mint) }; } },
+  { method: 'POST', path: /^launch\/build$/, bucket: B.launch, needs: 'chain', async run(c) { await requireOpen(c); return { body: await build(c.deps, c.body.launchId, c.body.mint, c.body.devBuyLamports) }; } },
+  { method: 'POST', path: /^launch\/devbuy$/, bucket: B.launch, needs: 'chain', async run(c) { return { body: await sendDevBuy(c.deps, c.body.launchId, c.body.transaction) }; } },
   { method: 'POST', path: /^launch\/submit$/, bucket: B.launch, needs: 'chain', async run(c) { await requireOpen(c); return { body: await submit(c.deps, c.body.launchId, c.body.transaction) }; } },
   // Progress and recovery keep working while launches are paused, so nobody is stranded mid-launch.
   { method: 'POST', path: /^launch\/progress$/, bucket: B.progress, needs: 'chain', async run(c) { return { body: progressOf(await advance(c.deps, await findLaunch(c.deps, c.body.launchId))) }; } },

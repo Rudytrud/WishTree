@@ -2,7 +2,7 @@
 import { Keypair, VersionedTransaction } from '@solana/web3.js';
 import { base64ToBytes, bytesEqual, bytesToBase64 } from '../shared/encoding.js';
 import { sameShareholders, shareholdersFor, type LaunchKind, type Shareholder } from '../shared/fees.js';
-import { checkLaunchTransaction, donationShares } from '../shared/pump.js';
+import { checkDevBuyTransaction, checkLaunchTransaction, donationShares } from '../shared/pump.js';
 import type { BuildResponse, LaunchProgress, PrepareResponse, TokenInput } from '../shared/api-types.js';
 import { WishTreeError, type WishTreeApi } from './api.js';
 import type { ConnectedWallet } from './wallet.js';
@@ -30,12 +30,41 @@ export async function startLaunch(api: WishTreeApi, pinned: PinnedConfig, wallet
 }
 
 /** Builds the transaction and proves it is the expected one. Show `fees` and `shareholders` to the user next. */
-export async function buildLaunch(api: WishTreeApi, pinned: PinnedConfig, s: LaunchSession): Promise<{ built: BuildResponse; tx: VersionedTransaction }> {
-  const built = await api.build(s.prepared.launchId, s.mint.publicKey.toBase58());
+export async function buildLaunch(api: WishTreeApi, pinned: PinnedConfig, s: LaunchSession, devBuyLamports?: bigint): Promise<{ built: BuildResponse; tx: VersionedTransaction; buyTx?: VersionedTransaction }> {
+  const built = await api.build(s.prepared.launchId, s.mint.publicKey.toBase58(), devBuyLamports ? devBuyLamports.toString() : undefined);
   const tx = VersionedTransaction.deserialize(base64ToBytes(built.transaction));
   const refused = checkLaunchTransaction(tx, { direct: pinned.direct, wallet: s.wallet, mint: s.mint.publicKey.toBase58(), name: s.prepared.token.name, ticker: s.prepared.token.ticker, metadataUri: s.prepared.metadataUri, shareholders: s.shareholders, lookupTable: pinned.lookupTable });
   if (refused) throw new WishTreeError('transaction_rejected', `${refused} Nothing was signed.`);
-  return { built, tx };
+  if (!devBuyLamports) return { built, tx };
+  // The dev buy is checked here too: it may only buy this coin, for this wallet, for exactly the amount asked.
+  if (!built.devBuy) throw new WishTreeError('transaction_rejected', 'The server did not include the dev buy. Nothing was signed.');
+  const buyTx = VersionedTransaction.deserialize(base64ToBytes(built.devBuy.transaction));
+  const badBuy = checkDevBuyTransaction(buyTx, { wallet: s.wallet, mint: s.mint.publicKey.toBase58(), lamports: devBuyLamports });
+  if (badBuy) throw new WishTreeError('transaction_rejected', `${badBuy} Nothing was signed.`);
+  return { built, tx, buyTx };
+}
+
+/**
+ * Signs the launch and the dev buy in one wallet prompt, submits the launch, and sends the dev buy as soon as the
+ * coin is live. The dev buy is never sent if the launch does not land.
+ */
+export async function signLaunchWithDevBuy(api: WishTreeApi, s: LaunchSession, wallet: ConnectedWallet, tx: VersionedTransaction, buyTx: VersionedTransaction,
+  onUpdate: (p: LaunchProgress) => void): Promise<{ launch: LaunchProgress; devBuy: { signature?: string; error?: string } }> {
+  if (wallet.address !== s.wallet) throw new WishTreeError('transaction_rejected', 'The connected wallet changed. Start again.');
+  if (!wallet.signAllTransactions) throw new WishTreeError('transaction_rejected', 'This wallet cannot approve two transactions at once. Launch without a dev buy, then buy on Pump.fun.');
+  const [m1, m2] = [tx.message.serialize(), buyTx.message.serialize()];
+  const [signed, signedBuy] = await wallet.signAllTransactions([VersionedTransaction.deserialize(tx.serialize()), VersionedTransaction.deserialize(buyTx.serialize())]);
+  if (!bytesEqual(signed.message.serialize(), m1) || !bytesEqual(signedBuy.message.serialize(), m2)) throw new WishTreeError('wallet_modified_transaction', 'Your wallet changed a transaction, so nothing was sent. Try again without a dev buy.');
+  signed.sign([s.mint]);
+  let p = await api.submit(s.prepared.launchId, bytesToBase64(signed.serialize()));
+  onUpdate(p);
+  for (let i = 0; i < 60 && !['confirmed', 'verified'].includes(p.state) && p.nextAction === 'wait'; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try { p = await api.progress(s.prepared.launchId); onUpdate(p); } catch { /* keep polling */ }
+  }
+  if (!['confirmed', 'verified'].includes(p.state)) return { launch: p, devBuy: { error: 'The coin did not land, so the dev buy was not sent.' } };
+  try { return { launch: p, devBuy: await api.devBuy(s.prepared.launchId, bytesToBase64(signedBuy.serialize())) }; }
+  catch (e) { return { launch: p, devBuy: { error: (e as Error).message } }; }
 }
 
 export async function signAndSubmit(api: WishTreeApi, s: LaunchSession, wallet: ConnectedWallet, tx: VersionedTransaction): Promise<LaunchProgress> {

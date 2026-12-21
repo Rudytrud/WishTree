@@ -12,7 +12,7 @@ import { VersionedTransaction } from '@solana/web3.js';
 import { base58Encode } from '../shared/encoding.js';
 import { sameShareholders, shareholdersFor, type LaunchKind } from '../shared/fees.js';
 import { isWallet, sanitizeToken } from '../shared/input.js';
-import { donationShares, MAX_LAUNCH_COST_LAMPORTS, MAX_TRANSACTION_BYTES, TOKEN_2022_PROGRAM_ID, bondingCurveAddress, checkFeeSharing, checkLaunchTransaction, sharingConfigAddress, type FeeSharingProof, type LaunchSpec } from '../shared/pump.js';
+import { checkDevBuyTransaction, devBuyLamportsOf, MAX_DEV_BUY_LAMPORTS, donationShares, MAX_LAUNCH_COST_LAMPORTS, MAX_TRANSACTION_BYTES, TOKEN_2022_PROGRAM_ID, bondingCurveAddress, checkFeeSharing, checkLaunchTransaction, sharingConfigAddress, type FeeSharingProof, type LaunchSpec } from '../shared/pump.js';
 import type { BuildResponse, FeeLine, FeeSharingView, LaunchProgress, NextAction, PrepareRequest, PrepareResponse } from '../shared/api-types.js';
 import { amount } from './format.js';
 import { ApiError } from './errors.js';
@@ -20,7 +20,7 @@ import { DbError, type Db, type Launch } from './db.js';
 import type { Env } from './env.js';
 import { RENT_EXEMPT_WALLET } from './readiness.js';
 import { RpcFailure, type Rpc } from './rpc.js';
-import { compile, launchInstructions, launchTable } from './pump.js';
+import { compile, devBuyInstructions, launchInstructions, launchTable } from './pump.js';
 import { cleanPng } from './png.js';
 
 export interface Deps { env: Env; db: Db; rpc: Rpc; now?: () => number }
@@ -66,9 +66,11 @@ export async function findLaunch(d: Deps, launchId: unknown): Promise<Launch> {
 }
 
 // ---- build ----------------------------------------------------------------------------------------------------
-export async function build(d: Deps, launchId: unknown, mint: unknown): Promise<BuildResponse> {
+export async function build(d: Deps, launchId: unknown, mint: unknown, devBuy?: unknown): Promise<BuildResponse> {
   let l = await findLaunch(d, launchId);
   if (!isWallet(mint)) throw new ApiError(400, 'bad_request', 'Invalid coin address.');
+  const buyLamports = devBuy === undefined || devBuy === null || devBuy === '' || devBuy === '0' ? 0n : typeof devBuy === 'string' && /^[0-9]{1,12}$/.test(devBuy) ? BigInt(devBuy) : -1n;
+  if (buyLamports < 0n || buyLamports > MAX_DEV_BUY_LAMPORTS || (buyLamports > 0n && buyLamports < 1_000_000n)) throw new ApiError(400, 'invalid_input', 'The dev buy must be between 0.001 and 5 SOL.', { fields: { devBuy: 'Use 0.001 to 5 SOL, or leave it empty.' } });
   if (l.state !== 'prepared') l = await advance(d, l); // learn the truth from the chain before replacing anything
   if (!['prepared', 'built', 'expired'].includes(l.state)) throw new ApiError(409, 'already_submitted', 'This launch was already signed. Check its progress instead.');
   if (!l.first_submitted_at && Date.parse(l.expires_at) < clock(d)) throw new ApiError(410, 'launch_expired', 'This launch expired. Start again.');
@@ -105,6 +107,17 @@ export async function build(d: Deps, launchId: unknown, mint: unknown): Promise<
   const total = deposits + networkFee + priorityFee;
   if (total > MAX_LAUNCH_COST_LAMPORTS) throw new ApiError(502, 'cost_too_high', 'The launch would cost more than expected, so it was stopped. Nothing was charged.');
   if (balance - total < RENT_EXEMPT_WALLET) throw new ApiError(402, 'insufficient_funds', 'Add a little more SOL: your wallet must keep about 0.001 SOL after the launch.');
+  // The dev buy pays the buy itself, Pump's trading fee (inside the amount), a token account deposit and a network fee.
+  const DEV_BUY_OVERHEAD = 2_200_000;
+  if (buyLamports > 0n && BigInt(balance - total) < buyLamports + BigInt(DEV_BUY_OVERHEAD + RENT_EXEMPT_WALLET)) throw new ApiError(402, 'insufficient_funds', `Your wallet needs about ${((total + Number(buyLamports) + DEV_BUY_OVERHEAD + RENT_EXEMPT_WALLET) / 1e9).toFixed(3)} SOL for the launch and the dev buy.`);
+  let devBuyView: BuildResponse['devBuy'] = null;
+  if (buyLamports > 0n) {
+    const { ixs, minTokens } = await devBuyInstructions(d.env.rpcUrl!, l.creator_wallet, mint, buyLamports);
+    const buyTx = compile(l.creator_wallet, blockhash, ixs, { units: 250_000, microLamports: d.env.priorityMicroLamports });
+    const bad = checkDevBuyTransaction(buyTx, { wallet: l.creator_wallet, mint, lamports: buyLamports });
+    if (bad) { console.error('[build] dev buy self-check failed:', bad); throw new ApiError(500, 'internal', 'The dev buy could not be built safely. Try without it.'); }
+    devBuyView = { transaction: Buffer.from(buyTx.serialize()).toString('base64'), amount: amount(buyLamports), minTokens: minTokens.toString() };
+  }
 
   const moved = await d.db.launchMove(l.id, ['prepared', 'built', 'expired'], { state: 'built', mint, message_hash: sha256(tx.message.serialize()), last_valid_block_height: lastValidBlockHeight, signature: null, signed_tx: null, fail_reason: null })
     .catch((e) => { if (e instanceof DbError && e.code === '23505') throw new ApiError(409, 'mint_taken', 'That coin address is already in use.'); throw e; });
@@ -115,7 +128,24 @@ export async function build(d: Deps, launchId: unknown, mint: unknown): Promise<
     { label: 'Account deposits', amount: amount(deposits), note: 'Measured with a dry run. Pays for the coin, its bonding curve and its fee-sharing record on Solana.' },
     { label: 'WishTree fee', amount: amount(0), note: 'WishTree charges nothing to launch and adds no trading tax.' },
   ];
-  return { transaction: b64, mint, lookupTable: d.env.lookupTable!, shareholders: l.shareholders, fees, total: amount(total), lastValidBlockHeight };
+  return { transaction: b64, mint, lookupTable: d.env.lookupTable!, shareholders: l.shareholders, fees, total: amount(total), lastValidBlockHeight, devBuy: devBuyView };
+}
+
+// ---- dev buy ---------------------------------------------------------------------------------------------------
+/** Relays the creator's signed dev buy once the coin exists. It can only buy this coin for the creator's own wallet. */
+export async function sendDevBuy(d: Deps, launchId: unknown, transaction: unknown): Promise<{ signature: string }> {
+  const l = await findLaunch(d, launchId);
+  if (!['confirmed', 'verified'].includes(l.state) || !l.mint) throw new ApiError(409, 'conflict', 'The coin is not live yet.');
+  if (typeof transaction !== 'string' || transaction.length > 1700) throw new ApiError(400, 'bad_request', 'Missing transaction.');
+  let tx: VersionedTransaction;
+  try { tx = VersionedTransaction.deserialize(Buffer.from(transaction, 'base64')); } catch { throw new ApiError(400, 'transaction_rejected', 'The transaction could not be read.'); }
+  const lamports = devBuyLamportsOf(tx);
+  const bad = lamports === null ? 'Not a dev buy.' : checkDevBuyTransaction(tx, { wallet: l.creator_wallet, mint: l.mint, lamports });
+  if (bad) throw new ApiError(400, 'transaction_rejected', bad);
+  if (!signaturesValid(tx)) throw new ApiError(400, 'bad_signature', 'The dev buy is not signed by the creator wallet.');
+  try { await d.rpc.send(Buffer.from(tx.serialize()).toString('base64')); }
+  catch (e) { throw new ApiError(502, 'network_rejected', `Solana did not accept the dev buy: ${(e as Error).message.slice(0, 160)}. Nothing was spent.`); }
+  return { signature: base58Encode(tx.signatures[0]) };
 }
 
 // ---- submit ---------------------------------------------------------------------------------------------------

@@ -105,6 +105,46 @@ export function expectedCrank(mint: string, config: string, payer: string): RawI
     data: CRANK_DISC.slice(),
   };
 }
+// ---- the creator's optional dev buy -------------------------------------------------------------------
+/** Largest dev buy WishTree offers, in lamports (5 SOL). */
+export const MAX_DEV_BUY_LAMPORTS = 5_000_000_000n;
+const BUY_EXACT_QUOTE_IN_V3 = Uint8Array.of(225, 247, 80, 30, 213, 179, 132, 136);
+/**
+ * The dev buy is a separate transaction, sent right after the launch lands. It may contain only a compute budget,
+ * the buyer's own token account for this coin, and one Pump `buy_exact_quote_in_v3` of this coin, paid and received
+ * by the creator's wallet, spending exactly the amount shown. Anything else is refused before signing.
+ */
+export function checkDevBuyTransaction(tx: VersionedTransaction, o: { wallet: string; mint: string; lamports: bigint }): string | null {
+  if (o.lamports <= 0n || o.lamports > MAX_DEV_BUY_LAMPORTS) return 'The dev buy must be between 0 and 5 SOL.';
+  const m = tx.message;
+  if (m.addressTableLookups.length) return 'The dev buy uses unexpected lookup tables.';
+  const keys = m.staticAccountKeys.map((k) => k.toBase58());
+  if (keys[0] !== o.wallet || m.header.numRequiredSignatures !== 1) return 'The dev buy has an unexpected payer or signer.';
+  const userAta = ata(o.wallet, o.mint, TOKEN_2022_PROGRAM_ID);
+  let buys = 0, limit = 0;
+  for (const ix of m.compiledInstructions) {
+    const program = keys[ix.programIdIndex]; const acc = ix.accountKeyIndexes.map((i) => keys[i]); const d = ix.data;
+    if (program === COMPUTE_BUDGET_PROGRAM_ID) {
+      if (d[0] === 2 && d.length === 5) { if (limit++ || view(d).getUint32(1, true) > 400_000) return 'The dev buy compute limit is out of range.'; }
+      else if (d[0] === 3 && d.length === 9) { if (view(d).getBigUint64(1, true) > MAX_COMPUTE_UNIT_PRICE) return 'The dev buy priority fee is too high.'; }
+      else return 'The dev buy has an unexpected compute budget instruction.';
+    } else if (program === ATA_PROGRAM_ID) {
+      if (!(d.length === 1 && d[0] === 1) || acc[0] !== o.wallet || acc[1] !== userAta || acc[2] !== o.wallet || acc[3] !== o.mint) return 'The dev buy creates an unexpected token account.';
+    } else if (program === PUMP_PROGRAM_ID) {
+      if (d.length !== 25 || !startsWith(d, BUY_EXACT_QUOTE_IN_V3)) return 'The dev buy is not a plain Pump buy.';
+      if (view(d).getBigUint64(8, true) !== o.lamports) return 'The dev buy amount differs from the one shown.';
+      if (acc[1] !== o.mint || acc[8] !== o.wallet || acc[9] !== userAta) return 'The dev buy is for another coin or wallet.';
+      buys++;
+    } else return 'The dev buy contains an unexpected program.';
+  }
+  return buys === 1 ? null : 'The dev buy must contain exactly one buy.';
+}
+export const devBuyLamportsOf = (tx: VersionedTransaction): bigint | null => {
+  const keys = tx.message.staticAccountKeys.map((k) => k.toBase58());
+  const ix = tx.message.compiledInstructions.find((i) => keys[i.programIdIndex] === PUMP_PROGRAM_ID);
+  return ix && ix.data.length === 25 ? view(ix.data).getBigUint64(8, true) : null;
+};
+
 export interface DonationEscrow { config: string; mint: string; quoteMint: string; creator: string; totalDonated: bigint }
 export function decodeDonationEscrow(d: Uint8Array): DonationEscrow | null {
   if (d.length < 146 || !startsWith(d, ESCROW_DISC)) return null;

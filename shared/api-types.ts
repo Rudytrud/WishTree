@@ -28,11 +28,13 @@ export interface LaunchStatusResponse {
 }
 export interface PrepareRequest { mint?: string; wallet: string; token: TokenInput; image: string /* data:image/png;base64,... */; kind?: LaunchKind }
 export interface PrepareResponse { launchId: string /* secret: keep in this browser only */; token: TokenInput; metadataUri: string; imageUrl: string; expiresAt: string; shareholders: Shareholder[] }
-export interface BuildRequest { launchId: string; mint: string }
+export interface BuildRequest { launchId: string; mint: string; devBuyLamports?: string }
 export interface FeeLine { label: string; amount: Amount; note: string }
 export interface BuildResponse {
   transaction: string /* base64, unsigned v0 */; mint: string; lookupTable: string; shareholders: Shareholder[];
   fees: FeeLine[]; total: Amount; lastValidBlockHeight: number;
+  /** Optional dev buy: a second transaction for the creator to sign together with the launch, sent once the coin lands. */
+  devBuy?: { transaction: string; amount: Amount; minTokens: string } | null;
 }
 export interface SubmitRequest { launchId: string; transaction: string /* base64, fully signed */ }
 export interface ProgressRequest { launchId: string }

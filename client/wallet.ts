@@ -13,6 +13,7 @@ interface Provider {
   connect(o?: { onlyIfTrusted?: boolean }): Promise<{ publicKey?: { toBase58(): string } } | void>;
   disconnect(): Promise<void>;
   signTransaction<T>(tx: T): Promise<T>;
+  signAllTransactions?<T>(txs: T[]): Promise<T[]>;
   on?(ev: string, cb: (...a: any[]) => void): void;
   off?(ev: string, cb: (...a: any[]) => void): void;
 }
@@ -27,7 +28,7 @@ export function getProvider(id: WalletId): Provider | null {
 }
 export const detectWallets = (): WalletId[] => WALLETS.map((w) => w.id).filter((id) => getProvider(id));
 
-export interface ConnectedWallet { id: WalletId; address: string; signTransaction(tx: VersionedTransaction): Promise<VersionedTransaction>; disconnect(): Promise<void> }
+export interface ConnectedWallet { id: WalletId; address: string; signTransaction(tx: VersionedTransaction): Promise<VersionedTransaction>; signAllTransactions?(txs: VersionedTransaction[]): Promise<VersionedTransaction[]>; disconnect(): Promise<void> }
 /** onChange fires with null on disconnect or account switch; drop any launch in progress when it does. */
 export async function connectWallet(id: WalletId, o: { silent?: boolean; onChange?: (address: string | null) => void } = {}): Promise<ConnectedWallet> {
   const p = getProvider(id);
@@ -43,6 +44,10 @@ export async function connectWallet(id: WalletId, o: { silent?: boolean; onChang
       if (p.publicKey && p.publicKey.toBase58() !== address) throw new Error('The wallet switched accounts. Connect again.');
       try { return await p.signTransaction(tx); } catch (e) { if (rejected(e)) throw new WalletRejectedError(); throw e; }
     },
+    ...(p.signAllTransactions ? { async signAllTransactions(txs: VersionedTransaction[]) {
+      if (p.publicKey && p.publicKey.toBase58() !== address) throw new Error('The wallet switched accounts. Connect again.');
+      try { return await p.signAllTransactions!(txs); } catch (e) { if (rejected(e)) throw new WalletRejectedError(); throw e; }
+    } } : {}),
     async disconnect() { p.off?.('disconnect', gone); p.off?.('accountChanged', changed); await p.disconnect().catch(() => undefined); },
   };
 }

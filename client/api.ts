@@ -17,7 +17,8 @@ export function createApi(baseUrl = '', fetcher: typeof fetch = (...a) => fetch(
   return {
     status: () => call<LaunchStatusResponse>('launch/status'),
     prepare: (b: PrepareRequest) => call<PrepareResponse>('launch/prepare', b),
-    build: (launchId: string, mint: string) => call<BuildResponse>('launch/build', { launchId, mint }),
+    build: (launchId: string, mint: string, devBuyLamports?: string) => call<BuildResponse>('launch/build', { launchId, mint, ...(devBuyLamports ? { devBuyLamports } : {}) }),
+    devBuy: (launchId: string, transaction: string) => call<{ signature: string }>('launch/devbuy', { launchId, transaction }),
     submit: (launchId: string, transaction: string) => call<LaunchProgress>('launch/submit', { launchId, transaction }),
     progress: (launchId: string) => call<LaunchProgress>('launch/progress', { launchId }),
     recover: (mint: string) => call<LaunchProgress>('launch/recover', { mint }),
