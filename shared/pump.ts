@@ -108,6 +108,8 @@ export function expectedCrank(mint: string, config: string, payer: string): RawI
 // ---- the creator's optional dev buy -------------------------------------------------------------------
 /** Largest dev buy WishTree offers, in lamports (5 SOL). */
 export const MAX_DEV_BUY_LAMPORTS = 5_000_000_000n;
+/** Most a wallet may set as the dev buy's priority fee when it adds its own fee settings (0.01 SOL, paid by the creator). */
+export const MAX_WALLET_PRIORITY_LAMPORTS = 10_000_000n;
 const BUY_EXACT_QUOTE_IN_V3 = Uint8Array.of(225, 247, 80, 30, 213, 179, 132, 136);
 /** Lighthouse: the assertion program wallets such as Phantom add when signing. Its checks can only make a transaction fail, never move funds. */
 export const LIGHTHOUSE_PROGRAM_ID = 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95';
@@ -123,12 +125,12 @@ export function checkDevBuyTransaction(tx: VersionedTransaction, o: { wallet: st
   const keys = m.staticAccountKeys.map((k) => k.toBase58());
   if (keys[0] !== o.wallet || m.header.numRequiredSignatures !== 1) return 'The dev buy has an unexpected payer or signer.';
   const userAta = ata(o.wallet, o.mint, TOKEN_2022_PROGRAM_ID);
-  let buys = 0, limit = 0;
+  let buys = 0, limit = 0, maxLimit = 0n, maxPrice = 0n;
   for (const ix of m.compiledInstructions) {
     const program = keys[ix.programIdIndex]; const acc = ix.accountKeyIndexes.map((i) => keys[i]); const d = ix.data;
     if (program === COMPUTE_BUDGET_PROGRAM_ID) {
-      if (d[0] === 2 && d.length === 5) { if ((limit++ && !o.walletGuards) || view(d).getUint32(1, true) > 1_400_000) return 'The dev buy compute limit is out of range.'; }
-      else if (d[0] === 3 && d.length === 9) { if (view(d).getBigUint64(1, true) > MAX_COMPUTE_UNIT_PRICE) return 'The dev buy priority fee is too high.'; }
+      if (d[0] === 2 && d.length === 5) { const u = view(d).getUint32(1, true); if ((limit++ && !o.walletGuards) || u > 1_400_000) return 'The dev buy compute limit is out of range.'; if (BigInt(u) > maxLimit) maxLimit = BigInt(u); }
+      else if (d[0] === 3 && d.length === 9) { const pr = view(d).getBigUint64(1, true); if (!o.walletGuards && pr > MAX_COMPUTE_UNIT_PRICE) return 'The dev buy priority fee is too high.'; if (pr > maxPrice) maxPrice = pr; }
       else return 'The dev buy has an unexpected compute budget instruction.';
     } else if (program === ATA_PROGRAM_ID) {
       if (!(d.length === 1 && d[0] === 1) || acc[0] !== o.wallet || acc[1] !== userAta || acc[2] !== o.wallet || acc[3] !== o.mint) return 'The dev buy creates an unexpected token account.';
@@ -140,6 +142,8 @@ export function checkDevBuyTransaction(tx: VersionedTransaction, o: { wallet: st
     } else if (o.walletGuards && program === LIGHTHOUSE_PROGRAM_ID) { /* wallet-added assertion: read-only check, allowed after signing */ }
     else return 'The dev buy contains an unexpected program.';
   }
+  // A wallet may pick its own priority fee; what it can cost in total is capped (worst case: no limit set = 1.4M units).
+  if (o.walletGuards && (maxPrice * (maxLimit || 1_400_000n)) / 1_000_000n > MAX_WALLET_PRIORITY_LAMPORTS) return 'The dev buy priority fee is too high.';
   return buys === 1 ? null : 'The dev buy must contain exactly one buy.';
 }
 export const devBuyLamportsOf = (tx: VersionedTransaction): bigint | null => {

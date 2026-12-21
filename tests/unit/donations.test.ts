@@ -75,4 +75,9 @@ it('refuses any dev buy that is not a plain buy of this coin for this wallet', a
   const guarded = make([ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 10_000 }), ...ixs, guard]);
   expect(checkDevBuyTransaction(guarded, { wallet, mint, lamports })).toMatch(/unexpected program/);
   expect(checkDevBuyTransaction(guarded, { wallet, mint, lamports, walletGuards: true })).toBeNull();
+  // A wallet's own high price is fine while the total stays under 0.01 SOL; above that it is refused.
+  const pricey = (price: number, units: number) => make([ComputeBudgetProgram.setComputeUnitLimit({ units }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: price }), ...ixs]);
+  expect(checkDevBuyTransaction(pricey(20_000_000, 250_000), { wallet, mint, lamports, walletGuards: true })).toBeNull();
+  expect(checkDevBuyTransaction(pricey(20_000_000, 250_000), { wallet, mint, lamports })).not.toBeNull();
+  expect(checkDevBuyTransaction(pricey(50_000_000, 250_000), { wallet, mint, lamports, walletGuards: true })).toMatch(/too high/);
 });

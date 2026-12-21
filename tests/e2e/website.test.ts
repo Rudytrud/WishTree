@@ -199,7 +199,7 @@ describe.sequential('the WishTree website launches through the launchpad', () =>
       let tx = VersionedTransaction.deserialize(Buffer.from(b64, 'base64'));
       if (tx.signatures.every((s) => s.every((b) => b === 0)) && !tx.message.addressTableLookups.length) {
         const m = TransactionMessage.decompile(tx.message);
-        m.instructions.unshift(CB.setComputeUnitPrice({ microLamports: 50_000 }));
+        m.instructions = m.instructions.filter((i) => !(i.programId.equals(CB.programId) && i.data[0] === 3)); m.instructions.unshift(CB.setComputeUnitPrice({ microLamports: 8_000_000 }));
         tx = new VersionedTransaction(m.compileToV0Message()); touched++;
       }
       tx.sign([bob]); return Buffer.from(tx.serialize()).toString('base64');
