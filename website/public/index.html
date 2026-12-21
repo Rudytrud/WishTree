@@ -7,7 +7,7 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(38px,4.45vw,66px);letter-spacing:-.062em;
 @media(max-width:1050px){nav{gap:18px}.brand{margin-right:0}.grid{grid-template-columns:repeat(3,1fr)}.hero p{max-width:340px}.hero:before{background-position:60% center}}
 @media(max-width:860px){.grid{grid-template-columns:repeat(2,1fr)}nav{height:auto;flex-wrap:wrap;padding:10px 0 15px;justify-content:space-between;gap:12px}.actions{order:1}.brand{order:0}nav>button:not(.brand){order:2;width:30%}.hero:before{background-position:60% center}.hero p{max-width:290px;font-size:16px}.tools{flex-wrap:wrap}.filters{width:100%}.search,.search input{width:100%}.tabs{overflow:auto}.tabs button{white-space:nowrap}.tools+.row{display:block}.tools+.row .meta{display:block;margin-top:14px}}
 @media(max-width:660px){.hero{margin-top:15px;padding:24px 20px 0;display:block;border-radius:18px}.hero:before{position:relative;display:block;inset:auto;background-position:100% center;background-size:auto 100%;height:59vw;margin:0 -20px;mask-image:linear-gradient(transparent,#000 4%)}.hero{display:flex;flex-direction:column-reverse;align-items:stretch;background:#dcf3ec}.hero p{max-width:none;margin:11px 0 16px;font-size:15px}.hero .row{gap:14px}.hero .btn{padding:0 13px;height:41px}.hero .row button{font-size:13px}.actions .primary{display:none}.brand{font-size:22px}.actions .btn{height:38px;padding:0 12px;font-size:13px}.tools{margin:23px 0 12px}.card{padding:7px;border-radius:13px}.grid{gap:9px;margin-top:10px}.card strong{font-size:15px}.card .row{flex-wrap:wrap;gap:4px;margin:8px 2px}.fav{right:12px;top:12px;width:27px;height:27px}.tabs button{padding:9px;font-size:13px}.tabs{gap:0}.tabs svg{width:16px}.cover{aspect-ratio:1.12}h1{font-size:clamp(33px,9vw,46px)}}
-</style><link rel=stylesheet href=motion.css><script type=module src=fees.js></script><script type=module src=motion.js></script>
+</style><link rel=stylesheet href=motion.css><script type=module src=launchpad.js></script><script type=module src=fees.js></script><script type=module src=motion.js></script>
 <svg style="position:absolute;width:0;height:0"><filter id="pine" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 .45  0 0 0 0 .32  0 0 -1.3 0 1.3"/></filter></svg><header><nav><button class=brand onclick="window.scrollTo(0,0)"><img src=logo.png alt="">WishTree</button><button class=goExplore onclick="document.querySelector('#explore').scrollIntoView()">Explore</button><button onclick="ranking()">Leaderboard</button><button onclick="impact()">Impact</button><div class=actions><button class="btn primary" onclick="createCoin()"><i data-i=plus></i>Create coin</button><button class=btn onclick="wallet()"><i data-i=wallet></i>Connect wallet</button></div></nav></header>
 <section id="journey" aria-label="The journey of a creator fee">
 <div id="film">
@@ -71,9 +71,11 @@ async function launchData(path){
 }
 function launchMessage(){
  if(!launchStatus)return 'Launch status unavailable. Drafts only.'
- if(launchStatus.network!=='mainnet-beta')return 'Test network · Mainnet launches are closed.'
- return launchStatus.open?'Coin creation is currently limited to drafts.':'Mainnet launches are closed.'
+ if(launchStatus.network!=='mainnet-beta')return launchStatus.open?'Test network (devnet) · Launches open for testing with devnet SOL.':'Test network · Launches are closed.'
+ return launchStatus.open?'Launches are open.':'Launches are closed.'
 }
+const lp=()=>window.WishTreeLaunchpad
+const canLaunch=()=>Boolean(launchStatus?.open&&lp()?.ready)
 async function loadLaunchpad(){
  const [status,tokens]=await Promise.allSettled([launchData('launch/status'),launchData('tokens')])
  launchStatus=status.value||null
@@ -128,8 +130,90 @@ function impact(){show('How WishTree works','<p>100% of creator fees are automat
  window.previewFees(split,half)
  if(total%2n)split.insertAdjacentHTML('beforeend','<p class=meta>Each example amount is rounded down to the nearest lamport.</p>')
 };amount.oninput()}
-async function wallet(){show('Connect wallet','<p>Preview only. You can share your public address using Phantom. No signing or transactions.</p><button class="btn primary" id=connect>Connect Phantom</button><p id=result></p>');connect.onclick=async()=>{let provider=window.phantom?.solana;if(!provider)return result.textContent='Phantom isn’t available in this browser. Open the site in Phantom to connect.';try{let w=await provider.connect();result.textContent=w.publicKey.toString();connect.hidden=true;document.querySelector('.actions .btn:last-child').textContent=result.textContent.slice(0,5)+'…'+result.textContent.slice(-4)}catch{result.textContent='Wallet connection canceled or unavailable.'}}}
-let draft={},art=''
+// ---- wallet and launch: wired to the launchpad client (launchpad.js, built from client/) ----
+const walletButton=()=>document.querySelector('.actions .btn:last-child')
+function setWallet(a){walletButton().innerHTML=icon('wallet')+(a?esc(a.slice(0,4)+'…'+a.slice(-4)):'Connect wallet')}
+function wallet(next){
+ const L=lp()
+ if(!L)return show('Connect wallet','<p>The wallet module is still loading. Try again in a moment.</p>')
+ const current=L.connected()
+ if(current&&!next){show('Wallet','<p>Connected</p><p style="overflow-wrap:anywhere"><b>'+esc(current)+'</b></p><button class=btn id=dis>Disconnect</button>');dis.onclick=async()=>{await L.disconnect();setWallet(null);modal.close()};return}
+ const have=L.installed()
+ show('Connect wallet','<p>Choose a Solana wallet. WishTree never asks for your seed phrase or private key.</p>'+L.wallets.map(w=>'<button class=btn style="width:100%;margin:8px 0;justify-content:space-between" data-w="'+w.id+'">'+w.name+'<small>'+(have.includes(w.id)?'Detected':'Not installed')+'</small></button>').join('')+'<p id=result></p>')
+ content.querySelectorAll('[data-w]').forEach(b=>b.onclick=async()=>{
+  const w=L.wallets.find(x=>x.id===b.dataset.w)
+  if(!have.includes(w.id)){result.innerHTML='Not found in this browser. On a phone, open wishtree.fun inside the '+w.name+' app. <a target=_blank rel="noopener noreferrer" href="'+w.installUrl+'">Get '+w.name+'</a>';return}
+  result.textContent='Approve the connection in '+w.name+'…'
+  try{const a=await L.connect(w.id,setWallet);setWallet(a);if(next)next();else{result.textContent='Connected: '+a;setTimeout(()=>modal.close(),800)}}
+  catch(e){result.textContent=e?.message||'Connection canceled.'}
+ })
+}
+let draft={},art='',artFile=null
 try{draft=JSON.parse(localStorage.getItem('wishtree-draft-v2'))||{}}catch{}
-function createCoin(){show('Create coin','<p>Prepare a draft. '+launchMessage()+'</p><form id=editor><label>Coin name<input required name=name pattern=".*\\S.*" minlength=2 maxlength=32></label><label>Ticker<input required name=ticker pattern="[a-zA-Z0-9]{2,10}" maxlength=10></label><label>Description<textarea required name=description maxlength=280></textarea></label><label>Artwork for preview<input type=file id=artwork accept="image/png,image/jpeg,image/webp"></label><button class="btn primary">Review coin</button></form>');for(let k of ['name','ticker','description'])editor.elements[k].value=draft[k]||'';editor.onsubmit=e=>{e.preventDefault();let data=new FormData(editor);if(!data.get('description').trim()||data.get('name').trim().length<2)return alert('Enter a name and description.');draft={...draft,...Object.fromEntries(data)};draft.ticker=draft.ticker.toUpperCase();if(artwork.files.length)art=URL.createObjectURL(artwork.files[0]);show('Review coin','<p id=summary></p><img id=pic hidden alt="Coin artwork"><p id=desc></p>'+line('Marine Toys for Tots','50%')+line('Make-A-Wish America','50%')+'<p>Only text is saved on this device.</p><div class=row><button onclick="createCoin()">Edit</button><button class="btn primary" id=save>Save draft</button><button id=download>Download JSON</button></div><p id=msg></p>');summary.textContent=draft.name+' · $'+draft.ticker;desc.textContent=draft.description;if(art){pic.src=art;pic.hidden=false}save.onclick=()=>{try{localStorage.setItem('wishtree-draft-v2',JSON.stringify(draft));msg.textContent='Draft saved.'}catch{msg.textContent='Storage unavailable. Download your draft instead.'}};download.onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(draft)],{type:'application/json'}));a.download='WishTree-draft.json';a.click()}}}
+function createCoin(){
+ const L=lp(),open=canLaunch(),left=open&&L.interrupted()
+ if(left)return resume(left)
+ show('Create coin','<p>'+(open?'100% of creator fees are automatically redirected to charity: 50% Marine Toys for Tots and 50% Make-A-Wish America, locked at launch. '+launchMessage():'Prepare a draft. '+launchMessage())+'</p><form id=editor><label>Coin name<input required name=name pattern=".*\\S.*" minlength=2 maxlength=32></label><label>Ticker<input required name=ticker pattern="[a-zA-Z0-9]{2,10}" maxlength=10></label><label>Description<textarea required name=description maxlength=280></textarea></label><label>'+(open?'Coin image':'Artwork for preview')+'<input type=file id=artwork accept="image/png,image/jpeg,image/webp,image/gif"'+(open?' required':'')+'></label><button class="btn primary">Review coin</button></form><p id=formerr class=meta></p>')
+ for(let k of ['name','ticker','description'])editor.elements[k].value=draft[k]||''
+ editor.onsubmit=e=>{
+  e.preventDefault()
+  let data=new FormData(editor)
+  if(!data.get('description').trim()||data.get('name').trim().length<2)return formerr.textContent='Enter a name and description.'
+  draft={...draft,...Object.fromEntries(data)};draft.ticker=draft.ticker.toUpperCase();delete draft.artwork
+  if(artwork.files.length){artFile=artwork.files[0];art=URL.createObjectURL(artFile)}
+  try{localStorage.setItem('wishtree-draft-v2',JSON.stringify(draft))}catch{}
+  if(!open)return reviewDraft()
+  const {token,errors}=L.check({name:draft.name,ticker:draft.ticker,description:draft.description})
+  const bad=Object.values(errors)
+  if(bad.length)return formerr.textContent=bad.join(' ')
+  if(!artFile)return formerr.textContent='Choose a coin image.'
+  const go=()=>prepareLaunch(token)
+  L.connected()?go():wallet(go)
+ }
+}
+function reviewDraft(){show('Review coin','<p id=summary></p><img id=pic hidden alt="Coin artwork"><p id=desc></p>'+line('Marine Toys for Tots','50%')+line('Make-A-Wish America','50%')+'<p>Only text is saved on this device.</p><div class=row><button onclick="createCoin()">Edit</button><button class="btn primary" id=save>Save draft</button><button id=download>Download JSON</button></div><p id=msg></p>');summary.textContent=draft.name+' · $'+draft.ticker;desc.textContent=draft.description;if(art){pic.src=art;pic.hidden=false}save.onclick=()=>{try{localStorage.setItem('wishtree-draft-v2',JSON.stringify(draft));msg.textContent='Draft saved.'}catch{msg.textContent='Storage unavailable. Download your draft instead.'}};download.onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(draft)],{type:'application/json'}));a.download='WishTree-draft.json';a.click()}}
+const solText=a=>a?amountSol(a.sol):'—'
+async function prepareLaunch(token){
+ const L=lp()
+ show('Review coin','<p>Preparing your launch and checking it in this browser…</p>')
+ try{
+  const image=await L.imageToPng(artFile)
+  const r=await L.prepare(token,image)
+  reviewLaunch(r)
+ }catch(e){show('Review coin','<p>'+esc(e?.message||'Something went wrong. Nothing was signed.')+'</p><div class=row><button onclick="createCoin()">Back</button></div>')}
+}
+function reviewLaunch(r){
+ const {session,built,tx,recipients}=r
+ show('Review coin','<p id=summary></p><img id=pic hidden alt="Coin artwork"><p id=desc></p><h3>Network fees</h3>'+built.fees.map(f=>line(esc(f.label),solText(f.amount))).join('')+line('Total',solText(built.total))+'<h3 style="margin-top:22px">Creator fees, locked at launch</h3>'+recipients.map(x=>line(esc(x.name),(x.shareBps/100)+'%')).join('')+'<p class=meta>Checked in this browser: the transaction creates this coin and sends its creator fees only to these two charities. If anything differed, nothing would be signed.</p><div class=row><button onclick="createCoin()">Edit</button><button class="btn primary" id=sign>Approve in wallet</button></div><p id=msg></p>')
+ summary.textContent=session.prepared.token.name+' · $'+session.prepared.token.ticker;desc.textContent=session.prepared.token.description;pic.src=art||session.prepared.imageUrl;pic.hidden=false
+ sign.onclick=async()=>{
+  sign.disabled=true;msg.textContent='Approve the transaction in your wallet…'
+  try{
+   let p=await lp().sign(session,tx)
+   msg.textContent=p.message
+   if(p.nextAction==='wait')p=await lp().track(session.prepared.launchId,x=>msg.textContent=x.message)
+   finished(p)
+  }catch(e){
+   sign.disabled=false
+   msg.textContent=e?.message||'Nothing was signed or sent.'
+   if(e?.code==='launch_expired'||e?.code==='network_rejected'){try{const again=await lp().rebuild(session);r.built=again.built;r.tx=again.tx;msg.textContent+=' The transaction was refreshed; you can approve again.'}catch{}}
+  }
+ }
+}
+async function resume(left){
+ show('Your last launch','<p>'+esc(left.name)+' · $'+esc(left.ticker)+'</p><p id=msg>Checking its status…</p>')
+ try{const p=await lp().track(left.launchId,x=>msg.textContent=x.message);finished(p)}
+ catch(e){msg.innerHTML=esc(e?.message||'Status unavailable.')+'<br><button class=btn id=fresh style="margin-top:14px">Start a new coin</button>';fresh.onclick=()=>{lp().forget();createCoin()}}
+}
+function finished(p){
+ if(p.state==='verified'){
+  lp().forget()
+  const url='https://explorer.solana.com/address/'+p.mint+(launchStatus?.network==='devnet'?'?cluster=devnet':'')
+  show('Your coin is live','<p>'+esc(p.message)+'</p>'+line('Coin address','<span style="overflow-wrap:anywhere;font-weight:400">'+esc(p.mint)+'</span>')+line('Marine Toys for Tots','50%')+line('Make-A-Wish America','50%')+'<p><a target=_blank rel="noopener noreferrer" href="'+url+'">View on Solana Explorer</a>'+(launchStatus?.network==='mainnet-beta'&&p.pumpUrl?' · <a target=_blank rel="noopener noreferrer" href="'+esc(p.pumpUrl)+'">View on Pump.fun</a>':'')+'</p>')
+  loadLaunchpad()
+ }else{
+  show('Launch status','<p>'+esc(p.message)+'</p>'+(p.nextAction==='start_over'?'<button class=btn onclick="lp().forget();createCoin()">Start again</button>':''))
+ }
+}
+window.addEventListener('wishtree-launchpad',()=>{const a=lp()?.connected();if(a)setWallet(a)})
 </script></html>

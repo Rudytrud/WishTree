@@ -9,6 +9,7 @@ import { readEnv, type Env } from './env.js';
 import { ApiError } from './errors.js';
 import { buildPublicPayout, collectDue, recheckFeeSharing, scanTreasury, settleCollections } from './fees.js';
 import { donateDue } from './donate.js';
+import { charityTransfers } from './transfers.js';
 import { advance, build, findLaunch, prepare, progressOf, recover, submit, type Deps } from './launch.js';
 import { refreshMarkets } from './market.js';
 import { readiness, statusBody } from './readiness.js';
@@ -61,6 +62,7 @@ export const ROUTES: Route[] = [
     await refreshMarkets(c.deps, r.tokens).catch((e) => console.error('[market]', (e as Error).message));
     return { body: tokenView(r.tokens[0]), cache: 'public, s-maxage=15, stale-while-revalidate=60' };
   } },
+  { method: 'GET', path: /^charity-transfers$/, bucket: B.read, needs: 'db', async run(c) { return { body: await charityTransfers(c.deps), cache: 'public, s-maxage=15, stale-while-revalidate=60' }; } },
   { method: 'GET', path: /^impact$/, bucket: B.read, needs: 'db', async run(c) { return { body: await impactView(c.deps.db, c.env), cache: 'public, s-maxage=30, stale-while-revalidate=120' }; } },
   { method: 'GET', path: /^leaderboard$/, bucket: B.read, needs: 'db', async run(c) { return { body: await leaderboardView(c.deps.db, clamp(c.query.limit, 50, 1, 100)), cache: 'public, s-maxage=30, stale-while-revalidate=120' }; } },
   { method: 'GET', path: /^transparency$/, bucket: B.read, needs: 'db', async run(c) { return { body: await transparencyView(c.deps.db, c.env), cache: 'public, s-maxage=30, stale-while-revalidate=120' }; } },
