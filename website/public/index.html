@@ -159,10 +159,10 @@ function wallet(next){
 }
 let draft={},art='',artFile=null
 try{draft=JSON.parse(localStorage.getItem('wishtree-draft-v2'))||{}}catch{}
-function createCoin(){
- const L=lp(),open=canLaunch(),left=open&&L.interrupted()
+function createCoin(note){
+ const L=lp(),open=canLaunch(),left=open&&!note&&L.interrupted()
  if(left)return resume(left)
- show('Create coin','<p>'+(open?'100% of creator fees are automatically redirected to charity: 50% Marine Toys for Tots and 50% Make-A-Wish America, locked at launch. '+launchMessage():'Prepare a draft. '+launchMessage())+'</p><form id=editor><label>Coin name<input required name=name pattern=".*\\S.*" minlength=2 maxlength=32></label><label>Ticker<input required name=ticker pattern="[a-zA-Z0-9]{2,10}" maxlength=10></label><label>Description<textarea required name=description maxlength=280></textarea></label><label>'+(open?'Coin image':'Artwork for preview')+'<input type=file id=artwork accept="image/png,image/jpeg,image/webp,image/gif"'+(open?' required':'')+'></label><button class="btn primary">Review coin</button></form><p id=formerr class=meta></p>')
+ show('Create coin',(typeof note==='string'?'<p><b>'+esc(note)+'</b></p>':'')+'<p>'+(open?'100% of creator fees are automatically redirected to charity: 50% Marine Toys for Tots and 50% Make-A-Wish America, locked at launch. '+launchMessage():'Prepare a draft. '+launchMessage())+'</p><form id=editor><label>Coin name<input required name=name pattern=".*\\S.*" minlength=2 maxlength=32></label><label>Ticker<input required name=ticker pattern="[a-zA-Z0-9]{2,10}" maxlength=10></label><label>Description<textarea required name=description maxlength=280></textarea></label><label>'+(open?'Coin image':'Artwork for preview')+'<input type=file id=artwork accept="image/png,image/jpeg,image/webp,image/gif"'+(open&&!artFile?' required':'')+'>'+(artFile?'<small>Keeping your chosen image unless you pick another.</small>':'')+'</label><button class="btn primary">Review coin</button></form><p id=formerr class=meta></p>')
  for(let k of ['name','ticker','description'])editor.elements[k].value=draft[k]||''
  editor.onsubmit=e=>{
   e.preventDefault()
@@ -189,7 +189,7 @@ async function prepareLaunch(token){
   const image=await L.imageToPng(artFile)
   const r=await L.prepare(token,image)
   reviewLaunch(r)
- }catch(e){show('Review coin','<p>'+esc(e?.message||'Something went wrong. Nothing was signed.')+'</p><div class=row><button onclick="createCoin()">Back</button></div>')}
+ }catch(e){lp().forget();show('Review coin','<p><b>'+esc(e?.message||'Something went wrong.')+'</b></p><p>Nothing was signed or charged.</p><div class=row><button class="btn primary" onclick="createCoin()">Back to your coin</button></div>')}
 }
 function reviewLaunch(r){
  const {session,built,tx,recipients}=r
@@ -215,6 +215,8 @@ async function resume(left){
  catch(e){msg.innerHTML=esc(e?.message||'Status unavailable.')+'<br><button class=btn id=fresh style="margin-top:14px">Start a new coin</button>';fresh.onclick=()=>{lp().forget();createCoin()}}
 }
 function finished(p){
+ // An unsigned launch cannot be resumed after a reload (its coin key lived only in that page), so start fresh.
+ if(p.state!=='verified'&&p.nextAction==='build_and_sign'&&!p.mintLocked){lp().forget();return createCoin('Your last launch was never signed, so nothing was charged. Start again below.')}
  if(p.state==='verified'){
   lp().forget()
   const url='https://explorer.solana.com/address/'+p.mint+(launchStatus?.network==='devnet'?'?cluster=devnet':'')

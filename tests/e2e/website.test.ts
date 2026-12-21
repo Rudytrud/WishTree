@@ -131,4 +131,33 @@ describe.sequential('the WishTree website launches through the launchpad', () =>
     await expect.poll(() => opened).toBe('https://phantom.app/ul/browse/' + encodeURIComponent(site + '/') + '?ref=' + encodeURIComponent(site));
     await ctx.close();
   }, 60_000);
+
+  it('explains a wallet without enough SOL, then lets the creator go back without getting stuck', async () => {
+    const poor = Keypair.generate(); c.fund(poor.publicKey, 0.001);
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }); const p = await ctx.newPage();
+    await p.addInitScript((address: string) => { const pk = { toString: () => address, toBase58: () => address };
+      (window as any).phantom = { solana: { isPhantom: true, publicKey: pk, on() {}, off() {}, connect: async () => ({ publicKey: pk }), disconnect: async () => undefined, signTransaction: async () => { throw new Error('should not sign'); } } }; }, poor.publicKey.toBase58());
+    await p.goto(site); await p.waitForFunction(() => (window as any).WishTreeLaunchpad?.ready === true);
+    await p.click('.actions .btn:last-child'); await p.click('#content [data-w=phantom]');
+    await p.waitForFunction(() => !(document.querySelector('#modal') as HTMLDialogElement).open);
+    await p.click('.actions .btn.primary');
+    await p.fill('#editor [name=name]', 'Broke Coin'); await p.fill('#editor [name=ticker]', 'BROKE'); await p.fill('#editor [name=description]', 'Not enough SOL');
+    await p.setInputFiles('#artwork', { name: 'c.png', mimeType: 'image/png', buffer: png(128, 128) });
+    await p.click('#editor button.primary');
+    await p.waitForSelector('text=Nothing was signed or charged', { timeout: 60_000 });
+    expect(await p.textContent('#content')).toContain('0.02 SOL');
+    await p.click('text=Back to your coin');
+    expect(await p.inputValue('#editor [name=name]')).toBe('Broke Coin');
+    expect(await p.textContent('#content')).toContain('Keeping your chosen image');
+    // A launch that was prepared but never signed, left over from an earlier visit, no longer traps the page.
+    const mint = Keypair.generate().publicKey.toBase58();
+    const prepared = await (await fetch(site + '/api/launch/prepare', { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': '10.9.9.9' }, body: JSON.stringify({ mint, wallet: alice.publicKey.toBase58(), token: { name: 'Toys', ticker: 'TOYS', description: 'x' }, image: 'data:image/png;base64,' + png(64, 64).toString('base64') }) })).json();
+    expect(prepared.launchId).toBeTruthy();
+    await p.evaluate((x) => localStorage.setItem('wishtree.launch', JSON.stringify({ launchId: x.id, mint: x.mint, name: 'Toys', ticker: 'TOYS', savedAt: Date.now() })), { id: prepared.launchId, mint });
+    await p.click('#close'); await p.click('.actions .btn.primary');
+    await p.waitForSelector('#editor', { timeout: 30_000 });
+    expect(await p.textContent('#content')).toContain('never signed, so nothing was charged');
+    expect(await p.evaluate(() => localStorage.getItem('wishtree.launch'))).toBeNull();
+    await ctx.close();
+  }, 120_000);
 });
