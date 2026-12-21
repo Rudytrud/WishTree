@@ -2,7 +2,7 @@
 import { Keypair, VersionedTransaction } from '@solana/web3.js';
 import { base64ToBytes, bytesEqual, bytesToBase64 } from '../shared/encoding.js';
 import { sameShareholders, shareholdersFor, type LaunchKind, type Shareholder } from '../shared/fees.js';
-import { checkDevBuyTransaction, checkLaunchTransaction, donationShares } from '../shared/pump.js';
+import { checkDevBuyTransaction, checkLaunchTransaction, devBuyLamportsOf, donationShares } from '../shared/pump.js';
 import type { BuildResponse, LaunchProgress, PrepareResponse, TokenInput } from '../shared/api-types.js';
 import { WishTreeError, type WishTreeApi } from './api.js';
 import type { ConnectedWallet } from './wallet.js';
@@ -52,9 +52,16 @@ export async function signLaunchWithDevBuy(api: WishTreeApi, s: LaunchSession, w
   onUpdate: (p: LaunchProgress) => void): Promise<{ launch: LaunchProgress; devBuy: { signature?: string; error?: string } }> {
   if (wallet.address !== s.wallet) throw new WishTreeError('transaction_rejected', 'The connected wallet changed. Start again.');
   if (!wallet.signAllTransactions) throw new WishTreeError('transaction_rejected', 'This wallet cannot approve two transactions at once. Launch without a dev buy, then buy on Pump.fun.');
-  const [m1, m2] = [tx.message.serialize(), buyTx.message.serialize()];
-  const [signed, signedBuy] = await wallet.signAllTransactions([VersionedTransaction.deserialize(tx.serialize()), VersionedTransaction.deserialize(buyTx.serialize())]);
-  if (!bytesEqual(signed.message.serialize(), m1) || !bytesEqual(signedBuy.message.serialize(), m2)) throw new WishTreeError('wallet_modified_transaction', 'Your wallet changed a transaction, so nothing was sent. Try again without a dev buy.');
+  const m1 = tx.message.serialize();
+  // Signing the launch with the coin key first makes it unchangeable: wallets leave partly signed transactions alone.
+  const locked = VersionedTransaction.deserialize(tx.serialize()); locked.sign([s.mint]);
+  const [signed, signedBuy] = await wallet.signAllTransactions([locked, VersionedTransaction.deserialize(buyTx.serialize())]);
+  if (!bytesEqual(signed.message.serialize(), m1)) throw new WishTreeError('wallet_modified_transaction', 'Your wallet changed the launch transaction, so nothing was sent. Try again.');
+  // The wallet may add its own safety checks or fee settings to the dev buy. Re-check it: it must still be only a
+  // buy of this coin, for this wallet, for exactly the amount shown.
+  const buyLamports = devBuyLamportsOf(buyTx)!;
+  const changed = checkDevBuyTransaction(signedBuy, { wallet: s.wallet, mint: s.mint.publicKey.toBase58(), lamports: buyLamports, walletGuards: true });
+  if (changed) throw new WishTreeError('wallet_modified_transaction', `Your wallet changed the dev buy (${changed}), so nothing was sent. Try again without a dev buy.`);
   signed.sign([s.mint]);
   let p = await api.submit(s.prepared.launchId, bytesToBase64(signed.serialize()));
   onUpdate(p);

@@ -109,12 +109,14 @@ export function expectedCrank(mint: string, config: string, payer: string): RawI
 /** Largest dev buy WishTree offers, in lamports (5 SOL). */
 export const MAX_DEV_BUY_LAMPORTS = 5_000_000_000n;
 const BUY_EXACT_QUOTE_IN_V3 = Uint8Array.of(225, 247, 80, 30, 213, 179, 132, 136);
+/** Lighthouse: the assertion program wallets such as Phantom add when signing. Its checks can only make a transaction fail, never move funds. */
+export const LIGHTHOUSE_PROGRAM_ID = 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95';
 /**
  * The dev buy is a separate transaction, sent right after the launch lands. It may contain only a compute budget,
  * the buyer's own token account for this coin, and one Pump `buy_exact_quote_in_v3` of this coin, paid and received
  * by the creator's wallet, spending exactly the amount shown. Anything else is refused before signing.
  */
-export function checkDevBuyTransaction(tx: VersionedTransaction, o: { wallet: string; mint: string; lamports: bigint }): string | null {
+export function checkDevBuyTransaction(tx: VersionedTransaction, o: { wallet: string; mint: string; lamports: bigint; walletGuards?: boolean }): string | null {
   if (o.lamports <= 0n || o.lamports > MAX_DEV_BUY_LAMPORTS) return 'The dev buy must be between 0 and 5 SOL.';
   const m = tx.message;
   if (m.addressTableLookups.length) return 'The dev buy uses unexpected lookup tables.';
@@ -125,7 +127,7 @@ export function checkDevBuyTransaction(tx: VersionedTransaction, o: { wallet: st
   for (const ix of m.compiledInstructions) {
     const program = keys[ix.programIdIndex]; const acc = ix.accountKeyIndexes.map((i) => keys[i]); const d = ix.data;
     if (program === COMPUTE_BUDGET_PROGRAM_ID) {
-      if (d[0] === 2 && d.length === 5) { if (limit++ || view(d).getUint32(1, true) > 400_000) return 'The dev buy compute limit is out of range.'; }
+      if (d[0] === 2 && d.length === 5) { if ((limit++ && !o.walletGuards) || view(d).getUint32(1, true) > 1_400_000) return 'The dev buy compute limit is out of range.'; }
       else if (d[0] === 3 && d.length === 9) { if (view(d).getBigUint64(1, true) > MAX_COMPUTE_UNIT_PRICE) return 'The dev buy priority fee is too high.'; }
       else return 'The dev buy has an unexpected compute budget instruction.';
     } else if (program === ATA_PROGRAM_ID) {
@@ -135,7 +137,8 @@ export function checkDevBuyTransaction(tx: VersionedTransaction, o: { wallet: st
       if (view(d).getBigUint64(8, true) !== o.lamports) return 'The dev buy amount differs from the one shown.';
       if (acc[1] !== o.mint || acc[8] !== o.wallet || acc[9] !== userAta) return 'The dev buy is for another coin or wallet.';
       buys++;
-    } else return 'The dev buy contains an unexpected program.';
+    } else if (o.walletGuards && program === LIGHTHOUSE_PROGRAM_ID) { /* wallet-added assertion: read-only check, allowed after signing */ }
+    else return 'The dev buy contains an unexpected program.';
   }
   return buys === 1 ? null : 'The dev buy must contain exactly one buy.';
 }

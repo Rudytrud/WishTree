@@ -188,4 +188,35 @@ describe.sequential('the WishTree website launches through the launchpad', () =>
     const cfg = decodeSharingConfig((await c.conn.getAccountInfo(new PublicKey(sharingConfigAddress(mint))))!.data)!;
     expect(cfg.shareholders).toEqual(donationShares(mint));
   }, 180_000);
+
+  it('accepts a wallet that adds its own fee settings and guards to the dev buy, but never lets it touch the launch', async () => {
+    const { ComputeBudgetProgram: CB, TransactionMessage } = await import('@solana/web3.js');
+    const bob = Keypair.generate(); c.fund(bob.publicKey, 2);
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }); const p = await ctx.newPage();
+    let touched = 0;
+    // Like Phantom: rewrites any transaction nobody has signed yet (adds a priority fee), signs the rest as they are.
+    await p.exposeFunction('__signLikePhantom', (b64: string) => {
+      let tx = VersionedTransaction.deserialize(Buffer.from(b64, 'base64'));
+      if (tx.signatures.every((s) => s.every((b) => b === 0)) && !tx.message.addressTableLookups.length) {
+        const m = TransactionMessage.decompile(tx.message);
+        m.instructions.unshift(CB.setComputeUnitPrice({ microLamports: 50_000 }));
+        tx = new VersionedTransaction(m.compileToV0Message()); touched++;
+      }
+      tx.sign([bob]); return Buffer.from(tx.serialize()).toString('base64');
+    });
+    await p.addInitScript((address: string) => { const pk = { toString: () => address, toBase58: () => address };
+      const one = async (tx: any) => { const out = await (window as any).__signLikePhantom(btoa(String.fromCharCode(...tx.serialize()))); return tx.constructor.deserialize(Uint8Array.from(atob(out), (ch) => ch.charCodeAt(0))); };
+      (window as any).phantom = { solana: { isPhantom: true, publicKey: pk, on() {}, off() {}, connect: async () => ({ publicKey: pk }), disconnect: async () => undefined, signTransaction: one, signAllTransactions: (txs: any[]) => Promise.all(txs.map(one)) } }; }, bob.publicKey.toBase58());
+    await p.goto(site); await p.waitForFunction(() => (window as any).WishTreeLaunchpad?.ready === true);
+    await p.click('.actions .btn:last-child'); await p.click('#content [data-w=phantom]');
+    await p.waitForFunction(() => !(document.querySelector('#modal') as HTMLDialogElement).open);
+    await p.click('.actions .btn.primary');
+    await p.fill('#editor [name=name]', 'Guarded'); await p.fill('#editor [name=ticker]', 'GUARD'); await p.fill('#editor [name=description]', 'x'); await p.fill('#editor [name=devbuy]', '0.2');
+    await p.setInputFiles('#artwork', { name: 'c.png', mimeType: 'image/png', buffer: png(128, 128) });
+    await p.click('#editor button.primary'); await p.waitForSelector('#sign', { timeout: 60_000 }); await p.click('#sign');
+    await p.waitForSelector('text=Your coin is live', { timeout: 120_000 });
+    expect(await p.textContent('#content')).toContain('Dev buySent');
+    expect(touched).toBe(1); // only the dev buy was rewritable; the launch was locked by the coin key before the wallet saw it
+    await ctx.close();
+  }, 180_000);
 });

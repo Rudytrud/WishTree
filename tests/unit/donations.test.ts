@@ -70,5 +70,9 @@ it('refuses any dev buy that is not a plain buy of this coin for this wallet', a
   expect(checkDevBuyTransaction(make([...ixs, SystemProgram.transfer({ fromPubkey: new PK(wallet), toPubkey: new PK(key()), lamports: 1 })]), { wallet, mint, lamports })).toMatch(/unexpected program/);
   expect(checkDevBuyTransaction(make([...ixs, ...ixs.slice(-1)]), { wallet, mint, lamports })).toMatch(/exactly one/);
   expect(checkDevBuyTransaction(ok, { wallet, mint, lamports: 6_000_000_000n })).toMatch(/5 SOL/);
-  void ComputeBudgetProgram;
+  // Wallet-added guards are accepted only after signing, never in what WishTree builds.
+  const guard = new TransactionInstruction({ programId: new PK('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95'), keys: [], data: Buffer.from([1]) });
+  const guarded = make([ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 10_000 }), ...ixs, guard]);
+  expect(checkDevBuyTransaction(guarded, { wallet, mint, lamports })).toMatch(/unexpected program/);
+  expect(checkDevBuyTransaction(guarded, { wallet, mint, lamports, walletGuards: true })).toBeNull();
 });

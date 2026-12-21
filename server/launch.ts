@@ -140,7 +140,7 @@ export async function sendDevBuy(d: Deps, launchId: unknown, transaction: unknow
   let tx: VersionedTransaction;
   try { tx = VersionedTransaction.deserialize(Buffer.from(transaction, 'base64')); } catch { throw new ApiError(400, 'transaction_rejected', 'The transaction could not be read.'); }
   const lamports = devBuyLamportsOf(tx);
-  const bad = lamports === null ? 'Not a dev buy.' : checkDevBuyTransaction(tx, { wallet: l.creator_wallet, mint: l.mint, lamports });
+  const bad = lamports === null ? 'Not a dev buy.' : checkDevBuyTransaction(tx, { wallet: l.creator_wallet, mint: l.mint, lamports, walletGuards: true });
   if (bad) throw new ApiError(400, 'transaction_rejected', bad);
   if (!signaturesValid(tx)) throw new ApiError(400, 'bad_signature', 'The dev buy is not signed by the creator wallet.');
   try { await d.rpc.send(Buffer.from(tx.serialize()).toString('base64')); }
