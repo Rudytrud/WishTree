@@ -74,7 +74,7 @@ beforeAll(async () => {
   let donateApi: string;
   [c, db, donateApi] = await Promise.all([startChain(), startPg(), startDonate()]);
   for (const [k, n] of [[keeper, 0.2], [alice, 2], [trader, 500], [stranger, 1]] as const) c.fund(k.publicKey, n);
-  env = testEnv({ network: 'devnet', rpcUrl: c.url, treasury: null, operations: null, treasuryApproved: null, lookupTable: await c.makeTable(), collectionEnabled: true, collectorSecret: base58Encode(keeper.secretKey), donateApi, minCollectLamports: 1_000_000n });
+  env = testEnv({ rpcUrl: c.url, treasury: null, operations: null, treasuryApproved: null, lookupTable: await c.makeTable(), collectionEnabled: true, collectorSecret: base58Encode(keeper.secretKey), donateApi, minCollectLamports: 1_000_000n });
   deps = { env, db: db.db, rpc: new JsonRpc(c.url, 30_000) };
   ({ url: base, server } = await serve(() => deps, () => env));
   api = createApi(base, fromIp); pinned = { direct: true, lookupTable: env.lookupTable! };
