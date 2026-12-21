@@ -32,7 +32,19 @@ export async function startChain() {
     }
     throw new Error('no usable slot');
   }
-  return { net, url: net.rpcUrl as string, conn, fund, send, finalized, makeTable, payer, stop: () => net.stop() };
+  /**
+   * Live clusters now use a lower rent minimum than this local copy enforces, so accounts copied from them (for
+   * example donate.gg's relay accounts) can look under-funded here. Tops such accounts up to the local minimum.
+   */
+  async function matchLocalRent(addresses: PublicKey[]) {
+    for (const a of addresses) {
+      const i = await conn.getAccountInfo(a); if (!i) continue;
+      const need = await conn.getMinimumBalanceForRentExemption(i.data.length);
+      if (i.lamports < need) await fetch(net.rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'surfnet_setAccount', params: [a.toBase58(), { lamports: need }] }) }).then((r) => r.json()).then((j: any) => { if (j.error) throw new Error('surfnet_setAccount: ' + JSON.stringify(j.error)); });
+    }
+    await sleep(300);
+  }
+  return { net, url: net.rpcUrl as string, conn, fund, send, finalized, makeTable, matchLocalRent, payer, stop: () => net.stop() };
 }
 export type TestChain = Awaited<ReturnType<typeof startChain>>;
 

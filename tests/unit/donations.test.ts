@@ -58,7 +58,6 @@ it('refuses any dev buy that is not a plain buy of this coin for this wallet', a
   const sdk = (await import('node:module')).createRequire(import.meta.url)('@pump-fun/pump-sdk');
   const BN = (await import('node:module')).createRequire(import.meta.url)('bn.js');
   const mint = key(), wallet = key(), lamports = 500_000_000n;
-  const global = { ...sdk.newBondingCurve, } && undefined;
   // Build the buy exactly as the server does, from an offline curve (the instruction layout does not depend on live data).
   const curve = { virtualTokenReserves: new BN('1073000000000000'), virtualQuoteReserves: new BN('30000000000'), virtualSolReserves: new BN('30000000000'), realTokenReserves: new BN('793100000000000'), realQuoteReserves: new BN(0), realSolReserves: new BN(0), tokenTotalSupply: new BN('1000000000000000'), complete: false, creator: PK.default, isMayhemMode: false, isCashbackCoin: false, quoteMint: PK.default };
   const ixs = await sdk.PUMP_SDK.buyExactQuoteInV3Instructions({ bondingCurve: curve, associatedUserAccountInfo: null, mint: new PK(mint), user: new PK(wallet), amount: new BN(1000), quoteAmount: new BN(lamports.toString()), slippage: 15 });
@@ -71,5 +70,5 @@ it('refuses any dev buy that is not a plain buy of this coin for this wallet', a
   expect(checkDevBuyTransaction(make([...ixs, SystemProgram.transfer({ fromPubkey: new PK(wallet), toPubkey: new PK(key()), lamports: 1 })]), { wallet, mint, lamports })).toMatch(/unexpected program/);
   expect(checkDevBuyTransaction(make([...ixs, ...ixs.slice(-1)]), { wallet, mint, lamports })).toMatch(/exactly one/);
   expect(checkDevBuyTransaction(ok, { wallet, mint, lamports: 6_000_000_000n })).toMatch(/5 SOL/);
-  void global; void ComputeBudgetProgram;
+  void ComputeBudgetProgram;
 });

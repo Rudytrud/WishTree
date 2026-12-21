@@ -74,6 +74,8 @@ beforeAll(async () => {
   let donateApi: string;
   [c, db, donateApi] = await Promise.all([startChain(), startPg(), startDonate()]);
   for (const [k, n] of [[keeper, 0.2], [alice, 2], [trader, 500], [stranger, 1]] as const) c.fund(k.publicKey, n);
+  const R = new PublicKey(DONATION_RELAY_PROGRAM_ID);
+  await c.matchLocalRent(DONATIONS.flatMap((d) => { const deb = pump.donationRelayDebouncerPda(new PublicKey(d.config), NATIVE_MINT, R); return [pump.donationRelayEpochTrackerPda(new PublicKey(d.config), NATIVE_MINT, R), deb, getAssociatedTokenAddressSync(NATIVE_MINT, deb, true)]; }));
   env = testEnv({ rpcUrl: c.url, treasury: null, operations: null, treasuryApproved: null, lookupTable: await c.makeTable(), collectionEnabled: true, collectorSecret: base58Encode(keeper.secretKey), donateApi, minCollectLamports: 1_000_000n });
   deps = { env, db: db.db, rpc: new JsonRpc(c.url, 30_000) };
   ({ url: base, server } = await serve(() => deps, () => env));
