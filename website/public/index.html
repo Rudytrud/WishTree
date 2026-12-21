@@ -142,10 +142,19 @@ function wallet(next){
  show('Connect wallet','<p>Choose a Solana wallet. WishTree never asks for your seed phrase or private key.</p>'+L.wallets.map(w=>'<button class=btn style="width:100%;margin:8px 0;justify-content:space-between" data-w="'+w.id+'">'+w.name+'<small>'+(have.includes(w.id)?'Detected':'Not installed')+'</small></button>').join('')+'<p id=result></p>')
  content.querySelectorAll('[data-w]').forEach(b=>b.onclick=async()=>{
   const w=L.wallets.find(x=>x.id===b.dataset.w)
-  if(!have.includes(w.id)){result.innerHTML='Not found in this browser. On a phone, open wishtree.fun inside the '+w.name+' app. <a target=_blank rel="noopener noreferrer" href="'+w.installUrl+'">Get '+w.name+'</a>';return}
-  result.textContent='Approve the connection in '+w.name+'…'
+  if(!have.includes(w.id)){
+   // On a phone, wallets only connect inside their own app: reopen this page in the wallet's built-in browser.
+   if(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)){
+    const here=encodeURIComponent(location.href),origin=encodeURIComponent(location.origin)
+    const link={phantom:'https://phantom.app/ul/browse/'+here+'?ref='+origin,solflare:'https://solflare.com/ul/v1/browse/'+here+'?ref='+origin,backpack:'https://backpack.app/ul/v1/browse/'+here+'?ref='+origin}[w.id]
+    result.textContent='Opening WishTree in '+w.name+'…';result.scrollIntoView({block:'nearest'})
+    location.href=link;return
+   }
+   result.innerHTML=w.name+' was not found in this browser. <a target=_blank rel="noopener noreferrer" href="'+w.installUrl+'">Get '+w.name+'</a>';result.scrollIntoView({block:'nearest'});return
+  }
+  result.textContent='Approve the connection in '+w.name+'…';result.scrollIntoView({block:'nearest'})
   try{const a=await L.connect(w.id,setWallet);setWallet(a);if(next)next();else{result.textContent='Connected: '+a;setTimeout(()=>modal.close(),800)}}
-  catch(e){result.textContent=e?.message||'Connection canceled.'}
+  catch(e){result.textContent=e?.message||'Connection canceled.';result.scrollIntoView({block:'nearest'})}
  })
 }
 let draft={},art='',artFile=null

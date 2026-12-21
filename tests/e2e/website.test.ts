@@ -119,4 +119,16 @@ describe.sequential('the WishTree website launches through the launchpad', () =>
     await expect.poll(() => page.locator('.fee-caption span').first().textContent(), { timeout: 40_000 }).toBe('Awaiting records');
     await page.screenshot({ path: 'test-results/website-home.png', fullPage: false });
   }, 90_000);
+
+  it('on a phone without the wallet in the page, tapping Phantom reopens WishTree inside the Phantom app', async () => {
+    const ctx = await browser.newContext({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1', viewport: { width: 390, height: 844 } });
+    const phone = await ctx.newPage(); let opened = '';
+    await phone.route('https://phantom.app/**', (r) => { opened = r.request().url(); return r.fulfill({ status: 200, body: 'phantom' }); });
+    await phone.goto(site); await phone.waitForFunction(() => (window as any).WishTreeLaunchpad?.ready === true);
+    await phone.click('.actions .btn:last-child');
+    expect(await phone.textContent('#content [data-w=phantom]')).toContain('Not installed');
+    await phone.click('#content [data-w=phantom]');
+    await expect.poll(() => opened).toBe('https://phantom.app/ul/browse/' + encodeURIComponent(site + '/') + '?ref=' + encodeURIComponent(site));
+    await ctx.close();
+  }, 60_000);
 });
